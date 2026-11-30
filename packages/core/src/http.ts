@@ -263,23 +263,23 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
 
   app.get('/api/s/:token', async (c) => {
     const shared = await openShareLimited(c, c.req.param('token'));
-    const node = files.nodeDtoById(ctx, shared.id);
+    const node = await files.nodeDtoById(ctx, shared.id);
     return c.json({
       node,
-      children: shared.type === 'folder' ? files.childrenDtos(ctx, shared.id, () => null) : undefined,
+      children: shared.type === 'folder' ? await files.childrenDtos(ctx, shared.id, () => null) : undefined,
     });
   });
 
   app.get('/api/s/:token/nodes/:id/children', async (c) => {
     const shared = await openShareLimited(c, c.req.param('token'));
-    const folder = sharing.resolveSharedDescendant(ctx, shared, c.req.param('id'));
+    const folder = await sharing.resolveSharedDescendant(ctx, shared, c.req.param('id'));
     if (folder.type !== 'folder') throw new AppError(400, 'not_a_folder');
-    return c.json({ children: files.childrenDtos(ctx, folder.id, () => null) });
+    return c.json({ children: await files.childrenDtos(ctx, folder.id, () => null) });
   });
 
   app.get('/api/s/:token/nodes/:id/content', async (c) => {
     const shared = await openShareLimited(c, c.req.param('token'));
-    const { node, version, open } = sharing.sharedFileForDownload(ctx, shared, c.req.param('id'));
+    const { node, version, open } = await sharing.sharedFileForDownload(ctx, shared, c.req.param('id'));
     return fileResponse(c, open, { name: node.name, size: version.size, mime: version.mime, hash: version.blob_hash });
   });
 
@@ -297,10 +297,10 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   const downloadLinks = new Map<string, { user: User; nodeId: string; version?: number; expires: number }>();
   const DOWNLOAD_LINK_TTL_MS = 60_000;
 
-  app.get('/api/dl/:token', (c) => {
+  app.get('/api/dl/:token', async (c) => {
     const link = downloadLinks.get(c.req.param('token'));
     if (!link || link.expires <= Date.now()) throw new AppError(404, 'not_found', 'Link expired');
-    const { node, version, open } = files.openDownload(ctx, link.user, link.nodeId, link.version);
+    const { node, version, open } = await files.openDownload(ctx, link.user, link.nodeId, link.version);
     return fileResponse(c, open, { name: node.name, size: version.size, mime: version.mime, hash: version.blob_hash });
   });
 
@@ -311,7 +311,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     const token = bearer(c);
     const ip = clientIp(ctx, c);
     ctx.limits.authFailIp.assert(ip);
-    const user = token ? authenticate(ctx, token) : null;
+    const user = token ? await authenticate(ctx, token) : null;
     if (!user || !token) {
       ctx.limits.authFailIp.record(ip);
       throw new AppError(401, 'unauthorized', 'Authentication required');
@@ -321,22 +321,22 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     await next();
   });
 
-  app.get('/api/me', (c) => c.json({ user: c.get('user'), storage: quota.storageInfo(ctx, c.get('user').id), features: ctx.features }));
-  app.post('/api/auth/logout', (c) => {
-    logout(ctx, c.get('token'));
+  app.get('/api/me', async (c) => c.json({ user: c.get('user'), storage: await quota.storageInfo(ctx, c.get('user').id), features: ctx.features }));
+  app.post('/api/auth/logout', async (c) => {
+    await logout(ctx, c.get('token'));
     return c.body(null, 204);
   });
 
-  app.get('/api/shared-with-me', (c) => c.json({ items: files.sharedWithMe(ctx, c.get('user')) }));
-  app.get('/api/trash', (c) => c.json({ items: files.listTrash(ctx, c.get('user')) }));
+  app.get('/api/shared-with-me', async (c) => c.json({ items: await files.sharedWithMe(ctx, c.get('user')) }));
+  app.get('/api/trash', async (c) => c.json({ items: await files.listTrash(ctx, c.get('user')) }));
 
-  app.get('/api/nodes/:id', (c) => c.json({ node: files.getNode(ctx, c.get('user'), c.req.param('id')) }));
-  app.get('/api/nodes/:id/path', (c) => c.json({ path: files.getPath(ctx, c.get('user'), c.req.param('id')) }));
-  app.get('/api/nodes/:id/children', (c) => c.json(files.listChildren(ctx, c.get('user'), c.req.param('id'))));
+  app.get('/api/nodes/:id', async (c) => c.json({ node: await files.getNode(ctx, c.get('user'), c.req.param('id')) }));
+  app.get('/api/nodes/:id/path', async (c) => c.json({ path: await files.getPath(ctx, c.get('user'), c.req.param('id')) }));
+  app.get('/api/nodes/:id/children', async (c) => c.json(await files.listChildren(ctx, c.get('user'), c.req.param('id'))));
 
   app.post('/api/nodes/:id/folders', async (c) => {
     const { name } = await body(c, z.object({ name: z.string() }));
-    return c.json({ node: files.createFolder(ctx, c.get('user'), c.req.param('id'), name) }, 201);
+    return c.json({ node: await files.createFolder(ctx, c.get('user'), c.req.param('id'), name) }, 201);
   });
 
   // Upload: PUT /api/nodes/<folderId>/files?name=<file name>[&comment=...]  (raw body = file content)
@@ -354,8 +354,8 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     return c.json({ node, unchanged }, unchanged ? 200 : 201);
   });
 
-  app.get('/api/nodes/:id/content', (c) => {
-    const { node, version, open } = files.openDownload(ctx, c.get('user'), c.req.param('id'), versionParam(c));
+  app.get('/api/nodes/:id/content', async (c) => {
+    const { node, version, open } = await files.openDownload(ctx, c.get('user'), c.req.param('id'), versionParam(c));
     return fileResponse(c, open, { name: node.name, size: version.size, mime: version.mime, hash: version.blob_hash });
   });
 
@@ -367,7 +367,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     if (!Number.isInteger(baseVersion) || baseVersion < 1) throw new AppError(400, 'invalid_request', 'Missing ?baseVersion=');
     const len = Number(c.req.header('content-length') ?? 0);
     if (len > ctx.config.maxUploadBytes) throw new AppError(413, 'too_large', 'File too large');
-    const { node, version } = files.openDownload(ctx, user, c.req.param('id'));
+    const { node, version } = await files.openDownload(ctx, user, c.req.param('id'));
     if (node.parent_id === null) throw new AppError(400, 'not_a_file');
     const raw = c.req.raw.body;
     const stream = raw ? Readable.fromWeb(raw as never) : Readable.from([]);
@@ -379,11 +379,11 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     return c.json(saved, saved.unchanged ? 200 : 201);
   });
 
-  app.post('/api/nodes/:id/download-link', (c) => {
+  app.post('/api/nodes/:id/download-link', async (c) => {
     const user = c.get('user');
     const nodeId = c.req.param('id');
     const version = versionParam(c);
-    files.openDownload(ctx, user, nodeId, version); // authorise + validate only (nothing is opened yet)
+    await files.openDownload(ctx, user, nodeId, version); // authorise + validate only (nothing is opened yet)
     const now = Date.now();
     for (const [t, l] of downloadLinks) if (l.expires <= now) downloadLinks.delete(t);
     const token = randomToken(18);
@@ -391,8 +391,8 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     return c.json({ url: `${mountPrefix(c)}/api/dl/${token}` });
   });
 
-  app.get('/api/nodes/:id/versions', (c) =>
-    c.json({ versions: files.listVersions(ctx, c.get('user'), c.req.param('id')) }),
+  app.get('/api/nodes/:id/versions', async (c) =>
+    c.json({ versions: await files.listVersions(ctx, c.get('user'), c.req.param('id')) }),
   );
 
   app.post('/api/nodes/:id/rollback', async (c) => {
@@ -400,7 +400,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       c,
       z.object({ version: z.number().int().min(1), comment: z.string().max(500).optional() }),
     );
-    return c.json({ node: files.rollback(ctx, c.get('user'), c.req.param('id'), version, comment) });
+    return c.json({ node: await files.rollback(ctx, c.get('user'), c.req.param('id'), version, comment) });
   });
 
   app.patch('/api/nodes/:id', async (c) => {
@@ -410,22 +410,22 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
         .object({ name: z.string().optional(), parentId: z.string().optional() })
         .refine((v) => v.name !== undefined || v.parentId !== undefined, 'Nothing to change'),
     );
-    return c.json({ node: files.moveNode(ctx, c.get('user'), c.req.param('id'), changes) });
+    return c.json({ node: await files.moveNode(ctx, c.get('user'), c.req.param('id'), changes) });
   });
 
-  app.delete('/api/nodes/:id', (c) => {
-    files.trashNode(ctx, c.get('user'), c.req.param('id'));
+  app.delete('/api/nodes/:id', async (c) => {
+    await files.trashNode(ctx, c.get('user'), c.req.param('id'));
     return c.body(null, 204);
   });
-  app.post('/api/nodes/:id/restore', (c) => c.json({ node: files.restoreNode(ctx, c.get('user'), c.req.param('id')) }));
-  app.delete('/api/nodes/:id/purge', (c) => {
-    files.purgeNode(ctx, c.get('user'), c.req.param('id'));
+  app.post('/api/nodes/:id/restore', async (c) => c.json({ node: await files.restoreNode(ctx, c.get('user'), c.req.param('id')) }));
+  app.delete('/api/nodes/:id/purge', async (c) => {
+    await files.purgeNode(ctx, c.get('user'), c.req.param('id'));
     return c.body(null, 204);
   });
 
   app.post('/api/nodes/:id/folders/ensure', async (c) => {
     const { path } = await body(c, z.object({ path: z.array(z.string()).min(1).max(64) }));
-    return c.json({ node: files.ensureFolderPath(ctx, c.get('user'), c.req.param('id'), path) });
+    return c.json({ node: await files.ensureFolderPath(ctx, c.get('user'), c.req.param('id'), path) });
   });
 
   // ------------------------------------------------ resumable uploads (tus)
@@ -448,8 +448,8 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   });
 
   // HEAD is answered by this handler too (headers only): tus clients use it to learn the offset.
-  app.get('/api/uploads/:id', (c) => {
-    const u = uploads.getOwnUpload(ctx, c.get('user'), c.req.param('id'));
+  app.get('/api/uploads/:id', async (c) => {
+    const u = await uploads.getOwnUpload(ctx, c.get('user'), c.req.param('id'));
     return c.json(
       {
         status: u.status,
@@ -487,67 +487,67 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   });
 
   // ------------------------------------------------ permissions
-  app.get('/api/nodes/:id/permissions', (c) =>
+  app.get('/api/nodes/:id/permissions', async (c) =>
     c.json({
-      grants: sharing.listGrants(ctx, c.get('user'), c.req.param('id')),
-      groupGrants: groups.listGroupGrants(ctx, c.req.param('id')), // listGrants has already required 'owner'
+      grants: await sharing.listGrants(ctx, c.get('user'), c.req.param('id')),
+      groupGrants: await groups.listGroupGrants(ctx, c.req.param('id')), // listGrants has already required 'owner'
     }),
   );
   app.put('/api/nodes/:id/group-permissions', async (c) => {
     const { groupId, role } = await body(c, z.object({ groupId: z.string(), role: z.enum(['viewer', 'editor']) }));
-    const node = requireRole(ctx, c.get('user').id, c.req.param('id'), 'owner');
+    const node = await requireRole(ctx, c.get('user').id, c.req.param('id'), 'owner');
     if (node.parent_id === null) throw new AppError(400, 'cannot_share_root', 'Share a folder inside your drive instead');
-    return c.json({ grant: groups.grantToGroup(ctx, c.get('user'), node.id, groupId, role) });
+    return c.json({ grant: await groups.grantToGroup(ctx, c.get('user'), node.id, groupId, role) });
   });
-  app.delete('/api/nodes/:id/group-permissions/:groupId', (c) => {
-    const node = requireRole(ctx, c.get('user').id, c.req.param('id'), 'owner');
-    groups.revokeFromGroup(ctx, node.id, c.req.param('groupId'));
+  app.delete('/api/nodes/:id/group-permissions/:groupId', async (c) => {
+    const node = await requireRole(ctx, c.get('user').id, c.req.param('id'), 'owner');
+    await groups.revokeFromGroup(ctx, node.id, c.req.param('groupId'));
     return c.body(null, 204);
   });
 
   // ------------------------------------------------ groups
-  app.get('/api/groups', (c) => c.json({ groups: groups.listGroups(ctx, c.get('user')) }));
+  app.get('/api/groups', async (c) => c.json({ groups: await groups.listGroups(ctx, c.get('user')) }));
   app.post('/api/groups', async (c) => {
     const { name } = await body(c, z.object({ name: z.string() }));
-    return c.json({ group: groups.createGroup(ctx, c.get('user'), name) }, 201);
+    return c.json({ group: await groups.createGroup(ctx, c.get('user'), name) }, 201);
   });
-  app.get('/api/groups/:id', (c) => c.json({ group: groups.getGroup(ctx, c.get('user'), c.req.param('id')) }));
+  app.get('/api/groups/:id', async (c) => c.json({ group: await groups.getGroup(ctx, c.get('user'), c.req.param('id')) }));
   app.patch('/api/groups/:id', async (c) => {
     const { name } = await body(c, z.object({ name: z.string() }));
-    return c.json({ group: groups.renameGroup(ctx, c.get('user'), c.req.param('id'), name) });
+    return c.json({ group: await groups.renameGroup(ctx, c.get('user'), c.req.param('id'), name) });
   });
-  app.delete('/api/groups/:id', (c) => {
-    groups.deleteGroup(ctx, c.get('user'), c.req.param('id'));
+  app.delete('/api/groups/:id', async (c) => {
+    await groups.deleteGroup(ctx, c.get('user'), c.req.param('id'));
     return c.body(null, 204);
   });
   app.put('/api/groups/:id/members', async (c) => {
     const { email } = await body(c, z.object({ email: z.string() }));
-    return c.json({ member: groups.addMember(ctx, c.get('user'), c.req.param('id'), email) });
+    return c.json({ member: await groups.addMember(ctx, c.get('user'), c.req.param('id'), email) });
   });
   app.post('/api/groups/:id/subgroups', async (c) => {
     const { groupId } = await body(c, z.object({ groupId: z.string() }));
-    return c.json({ subgroup: groups.addSubgroup(ctx, c.get('user'), c.req.param('id'), groupId) }, 201);
+    return c.json({ subgroup: await groups.addSubgroup(ctx, c.get('user'), c.req.param('id'), groupId) }, 201);
   });
-  app.delete('/api/groups/:id/subgroups/:childId', (c) => {
-    groups.removeSubgroup(ctx, c.get('user'), c.req.param('id'), c.req.param('childId'));
+  app.delete('/api/groups/:id/subgroups/:childId', async (c) => {
+    await groups.removeSubgroup(ctx, c.get('user'), c.req.param('id'), c.req.param('childId'));
     return c.body(null, 204);
   });
-  app.delete('/api/groups/:id/members/:userId', (c) => {
-    groups.removeMember(ctx, c.get('user'), c.req.param('id'), c.req.param('userId'));
+  app.delete('/api/groups/:id/members/:userId', async (c) => {
+    await groups.removeMember(ctx, c.get('user'), c.req.param('id'), c.req.param('userId'));
     return c.body(null, 204);
   });
   app.put('/api/nodes/:id/permissions', async (c) => {
     const { email, role } = await body(c, z.object({ email: z.string(), role: z.enum(['viewer', 'editor']) }));
-    return c.json({ grant: sharing.grant(ctx, c.get('user'), c.req.param('id'), email, role) });
+    return c.json({ grant: await sharing.grant(ctx, c.get('user'), c.req.param('id'), email, role) });
   });
-  app.delete('/api/nodes/:id/permissions/:userId', (c) => {
-    sharing.revoke(ctx, c.get('user'), c.req.param('id'), c.req.param('userId'));
+  app.delete('/api/nodes/:id/permissions/:userId', async (c) => {
+    await sharing.revoke(ctx, c.get('user'), c.req.param('id'), c.req.param('userId'));
     return c.body(null, 204);
   });
 
   // ------------------------------------------------ share links (management)
-  app.get('/api/nodes/:id/shares', (c) =>
-    c.json({ shares: sharing.listShares(ctx, c.get('user'), c.req.param('id')) }),
+  app.get('/api/nodes/:id/shares', async (c) =>
+    c.json({ shares: await sharing.listShares(ctx, c.get('user'), c.req.param('id')) }),
   );
   app.post('/api/nodes/:id/shares', async (c) => {
     const opts = await body(
@@ -557,8 +557,8 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     const { share, token } = await sharing.createShare(ctx, c.get('user'), c.req.param('id'), opts);
     return c.json({ share, token }, 201);
   });
-  app.delete('/api/shares/:id', (c) => {
-    sharing.revokeShare(ctx, c.get('user'), c.req.param('id'));
+  app.delete('/api/shares/:id', async (c) => {
+    await sharing.revokeShare(ctx, c.get('user'), c.req.param('id'));
     return c.body(null, 204);
   });
 
@@ -568,15 +568,15 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     if (!u.isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
     return u;
   };
-  app.get('/api/admin/overview', (c) => c.json(admin.overview(ctx, adminOnly(c))));
-  app.get('/api/admin/groups', (c) => c.json({ groups: admin.listGroups(ctx, adminOnly(c)) }));
+  app.get('/api/admin/overview', async (c) => c.json(await admin.overview(ctx, adminOnly(c))));
+  app.get('/api/admin/groups', async (c) => c.json({ groups: await admin.listGroups(ctx, adminOnly(c)) }));
   // quotaBytes: a storage tier for everyone in the group (bytes, 0 = unlimited) or null for none.
   app.patch('/api/admin/groups/:id', async (c) => {
     const { quotaBytes } = await body(c, z.object({ quotaBytes: z.number().int().min(0).nullable() }));
-    return c.json({ group: admin.setGroupQuota(ctx, adminOnly(c), c.req.param('id'), quotaBytes) });
+    return c.json({ group: await admin.setGroupQuota(ctx, adminOnly(c), c.req.param('id'), quotaBytes) });
   });
   app.get('/api/admin/host', async (c) => c.json(await hostStatus(ctx, adminOnly(c))));
-  app.get('/api/admin/users', (c) => c.json({ users: admin.listUsers(ctx, adminOnly(c)) }));
+  app.get('/api/admin/users', async (c) => c.json({ users: await admin.listUsers(ctx, adminOnly(c)) }));
   app.post('/api/admin/users', async (c) => {
     const input = await body(
       c,
@@ -601,41 +601,42 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
         quotaBytes: z.number().int().min(0).nullable().optional(),
       }),
     );
-    return c.json({ user: admin.updateUser(ctx, adminOnly(c), c.req.param('id'), changes) });
+    return c.json({ user: await admin.updateUser(ctx, adminOnly(c), c.req.param('id'), changes) });
   });
   // Kept for compatibility with earlier clients; same as PATCH {quotaBytes}.
   app.put('/api/admin/users/:id/quota', async (c) => {
     const { quotaBytes } = await body(c, z.object({ quotaBytes: z.number().int().min(0).nullable() }));
-    admin.updateUser(ctx, adminOnly(c), c.req.param('id'), { quotaBytes });
-    return c.json({ storage: quota.storageInfo(ctx, c.req.param('id')) });
+    await admin.updateUser(ctx, adminOnly(c), c.req.param('id'), { quotaBytes });
+    return c.json({ storage: await quota.storageInfo(ctx, c.req.param('id')) });
   });
   app.post('/api/admin/users/:id/reset-password', async (c) => {
     const { password } = await body(c, z.object({ password: z.string().min(8).max(200) }));
     await admin.resetPassword(ctx, adminOnly(c), c.req.param('id'), password);
     return c.body(null, 204);
   });
-  app.post('/api/admin/users/:id/revoke-sessions', (c) =>
-    c.json({ revoked: admin.revokeSessions(ctx, adminOnly(c), c.req.param('id')) }),
+  app.post('/api/admin/users/:id/revoke-sessions', async (c) =>
+    c.json({ revoked: await admin.revokeSessions(ctx, adminOnly(c), c.req.param('id')) }),
   );
-  app.get('/api/admin/audit', (c) =>
-    c.json({ entries: admin.auditLog(ctx, adminOnly(c), Number(c.req.query('limit') ?? 100)) }),
+  app.get('/api/admin/audit', async (c) =>
+    c.json({ entries: await admin.auditLog(ctx, adminOnly(c), Number(c.req.query('limit') ?? 100)) }),
   );
   app.post('/api/admin/gc', async (c) => {
     const actor = adminOnly(c);
     const removed = await files.gcBlobs(ctx);
-    admin.recordAudit(ctx, actor, 'maintenance.gc', null, { removed });
+    await admin.recordAudit(ctx, actor, 'maintenance.gc', null, { removed });
     return c.json({ removed });
   });
   // Apply the retention policy to existing history (it already runs on every new version), then GC.
   app.post('/api/admin/prune-versions', async (c) => {
     const actor = adminOnly(c);
-    const versions = files.pruneAllVersions(ctx);
+    const versions = await files.pruneAllVersions(ctx);
     const blobs = await files.gcBlobs(ctx);
-    admin.recordAudit(ctx, actor, 'maintenance.prune_versions', null, { versions, blobs });
+    await admin.recordAudit(ctx, actor, 'maintenance.prune_versions', null, { versions, blobs });
     return c.json({ versions, blobs });
   });
 
-  uploads.resumePendingUploads(ctx);
+  // Pick up resumable uploads that were still arriving when the server last stopped (in the background).
+  void uploads.resumePendingUploads(ctx).catch((e) => console.error('[uploads] resume failed', e));
   for (const plugin of plugins) plugin.setup(ctx, app);
   return app;
 }

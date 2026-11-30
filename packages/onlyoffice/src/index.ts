@@ -62,9 +62,9 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
     name: 'onlyoffice',
     setup(ctx: Ctx, app: Hono<Env>) {
       // Held edits that could not be saved yet (see recovery.ts). Visible to the editor, the drive owner and admins.
-      app.get('/api/office/recovery', (c) => c.json({ entries: listFor(ctx, c.get('user')) }));
-      app.get('/api/office/recovery/:id/file', (c) => {
-        const r = getFor(ctx, c.get('user'), c.req.param('id'));
+      app.get('/api/office/recovery', async (c) => c.json({ entries: await listFor(ctx, c.get('user')) }));
+      app.get('/api/office/recovery/:id/file', async (c) => {
+        const r = await getFor(ctx, c.get('user'), c.req.param('id'));
         return new Response(Readable.toWeb(createReadStream(recoveryFile(ctx, r.id))) as ReadableStream, {
           headers: {
             'Content-Type': r.mime,
@@ -77,16 +77,16 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
       });
       app.post('/api/office/recovery/:id/retry', async (c) => {
         const user = c.get('user');
-        const r = getFor(ctx, user, c.req.param('id'));
-        const meta = files.nodeMeta(ctx, r.node_id);
+        const r = await getFor(ctx, user, c.req.param('id'));
+        const meta = await files.nodeMeta(ctx, r.node_id);
         if (!meta || meta.deleted || meta.parent_id === null) throw new AppError(404, 'not_found', 'The file no longer exists. Restore it from the trash first, or download the held copy');
-        const { version } = files.openDownload(ctx, user, r.node_id);
+        const { version } = await files.openDownload(ctx, user, r.node_id);
         await store(ctx, user, { id: meta.id, parent_id: meta.parent_id, name: meta.name }, r.mime, r.base_version, version.version_no, recoveryFile(ctx, r.id), 'Recovered edit (OnlyOffice)');
         await removeEntry(ctx, r.id);
         return c.body(null, 204);
       });
       app.delete('/api/office/recovery/:id', async (c) => {
-        await removeEntry(ctx, getFor(ctx, c.get('user'), c.req.param('id')).id);
+        await removeEntry(ctx, (await getFor(ctx, c.get('user'), c.req.param('id'))).id);
         return c.body(null, 204);
       });
       // Expire old held edits (now, then hourly).
@@ -95,13 +95,13 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
       setInterval(expire, 3600_000).unref();
 
       // GET /api/nodes/:id/office-config — the signed editor configuration for the signed-in user.
-      app.get('/api/nodes/:id/office-config', (c) => {
+      app.get('/api/nodes/:id/office-config', async (c) => {
         const user = c.get('user');
-        const { node, version } = files.openDownload(ctx, user, c.req.param('id')); // 404 unless at least viewer
+        const { node, version } = await files.openDownload(ctx, user, c.req.param('id')); // 404 unless at least viewer
         const fmt = officeFormat(node.name);
         if (!fmt) throw new AppError(400, 'unsupported_type', 'This file type cannot be opened in the office editor');
         if (version.size > cfg.maxBytes) throw new AppError(413, 'too_large', 'File too large for the office editor');
-        const canEdit = fmt.edit && c.req.query('mode') !== 'view' && atLeast(effectiveRole(ctx, user.id, node.id), 'editor');
+        const canEdit = fmt.edit && c.req.query('mode') !== 'view' && atLeast(await effectiveRole(ctx, user.id, node.id), 'editor');
         const lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(c.req.query('lang') ?? '') ? c.req.query('lang')! : 'en';
 
         const config: Record<string, unknown> = {
@@ -147,8 +147,8 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
           if (e instanceof AppError && e.code === 'wrong_password') ctx.limits.shareFailIp.record(ip);
           throw e;
         }
-        const target = sharing.resolveSharedDescendant(ctx, opened.node, c.req.param('id')); // must lie inside the shared item
-        const { node, version } = sharing.shareFileById(ctx, opened.shareId, target.id, files.currentVersionNo(ctx, target));
+        const target = await sharing.resolveSharedDescendant(ctx, opened.node, c.req.param('id')); // must lie inside the shared item
+        const { node, version } = await sharing.shareFileById(ctx, opened.shareId, target.id, await files.currentVersionNo(ctx, target));
         const fmt = officeFormat(node.name);
         if (!fmt) throw new AppError(400, 'unsupported_type', 'This file type cannot be opened in the office viewer');
         if (version.size > cfg.maxBytes) throw new AppError(413, 'too_large', 'File too large for the office viewer');
@@ -171,7 +171,7 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
       });
 
       // GET /api/onlyoffice/file?t= — Document Server downloads the exact version the session was opened on.
-      app.get('/api/onlyoffice/file', (c) => {
+      app.get('/api/onlyoffice/file', async (c) => {
         const ip = clientIp(ctx, c);
         ctx.limits.authFailIp.assert(ip);
         // A public-link session: authorised by the share (re-checked now), not by a user.
@@ -181,7 +181,7 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
             ctx.limits.authFailIp.record(ip);
             throw new AppError(403, 'forbidden', 'Invalid or expired link');
           }
-          const { node, version, open } = sharing.shareFileById(ctx, shared.s, String(shared.n), shared.v);
+          const { node, version, open } = await sharing.shareFileById(ctx, shared.s, String(shared.n), shared.v);
           return new Response(Readable.toWeb(open()) as ReadableStream, {
             headers: {
               'Content-Type': version.mime,
@@ -193,12 +193,12 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
           });
         }
         const claims = readToken(c, 'file');
-        const user = claims ? auth.userById(ctx, String(claims.u)) : null;
+        const user = claims ? await auth.userById(ctx, String(claims.u)) : null;
         if (!claims || !user || typeof claims.v !== 'number') {
           ctx.limits.authFailIp.record(ip);
           throw new AppError(403, 'forbidden', 'Invalid or expired link');
         }
-        const { node, version, open } = files.openDownload(ctx, user, String(claims.n), claims.v);
+        const { node, version, open } = await files.openDownload(ctx, user, String(claims.n), claims.v);
         return new Response(Readable.toWeb(open()) as ReadableStream, {
           headers: {
             'Content-Type': version.mime,
@@ -308,21 +308,21 @@ async function saveEdited(
 
     // From here on we HAVE the bytes. If the destination refuses them for a reason that is not Document Server's
     // fault, keep them for recovery instead of making Document Server hold them indefinitely.
-    const meta = files.nodeMeta(ctx, a.nodeId);
+    const meta = await files.nodeMeta(ctx, a.nodeId);
     try {
       // The last editor is credited when they still may edit; otherwise the person whose session this is.
       const editors = Array.isArray(a.data.users) ? a.data.users.map(String) : [];
       let actor: User | null = null;
       for (const id of [editors.at(-1), a.tokenUserId].filter((x): x is string => !!x)) {
-        const u = auth.userById(ctx, id);
-        if (u && atLeast(effectiveRole(ctx, u.id, a.nodeId), 'editor')) {
+        const u = await auth.userById(ctx, id);
+        if (u && atLeast(await effectiveRole(ctx, u.id, a.nodeId), 'editor')) {
           actor = u;
           break;
         }
       }
       if (!meta || meta.deleted || meta.parent_id === null) throw new AppError(404, 'not_found', 'The file no longer exists');
       if (!actor) throw new AppError(403, 'forbidden', 'Nobody in this session may still edit the file');
-      const { version } = files.openDownload(ctx, actor, a.nodeId); // current state
+      const { version } = await files.openDownload(ctx, actor, a.nodeId); // current state
       await store(ctx, actor, { id: meta.id, parent_id: meta.parent_id, name: meta.name }, version.mime, a.baseVersion, version.version_no, tmp);
     } catch (e) {
       if (!(e instanceof AppError) || !HOLDABLE_STATUSES.has(e.status)) throw e;

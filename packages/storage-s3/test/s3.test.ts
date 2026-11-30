@@ -1,8 +1,9 @@
+import { testContext } from '../../core/test/testdb';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApp, createContext, defaultConfig, files } from '@fs/core';
+import { createApp, files } from '@fs/core';
 import { blobStoreContract } from '../../core/test/blobstore.contract';
 import { createS3Client, S3BlobStore, s3BlobStoreFromEnv } from '../src';
 import { startFakeS3, type FakeS3 } from './fake-s3';
@@ -126,7 +127,7 @@ describe('S3BlobStore specifics', () => {
 describe('full app on S3 storage', () => {
   it('upload → versions → rollback → download → purge → gc, all through S3', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fs-s3app-'));
-    const ctx = createContext(defaultConfig({ dataDir: dir }), { blobs: makeStore(join(dir, 'tmp'), 'app/') });
+    const ctx = await testContext({ dataDir: dir }, { blobs: makeStore(join(dir, 'tmp'), 'app/') });
     const app = createApp(ctx);
     const json = { 'content-type': 'application/json' };
     await app.request('/api/auth/register', { method: 'POST', headers: json, body: JSON.stringify({ email: 'a@x.com', name: 'A', password: 'password123' }) });
@@ -157,7 +158,7 @@ describe('full app on S3 storage', () => {
     expect(await files.gcBlobs(ctx, { graceMs: 0 })).toBe(2);
     expect([...fake.objects.keys()].filter((k) => k.startsWith('app/')).length).toBe(before);
 
-    ctx.db.close();
+    await ctx.db.close();
     rmSync(dir, { recursive: true, force: true });
   });
 });

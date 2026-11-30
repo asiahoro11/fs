@@ -7,11 +7,12 @@ export type Role = 'viewer' | 'editor' | 'owner';
 const RANK: Record<Role, number> = { viewer: 1, editor: 2, owner: 3 };
 
 /**
- * Every group the user belongs to: those they are a member of, plus every group that (directly or indirectly) contains one of
- * them as a nested group. Parameter ?2 is the user id. UNION (not UNION ALL) also makes diamonds and any stray cycle terminate.
+ * SQL for "every group the user belongs to": groups they are a member of, plus every group that (directly or indirectly)
+ * contains one of them as a nested group. `userParam` is the placeholder (e.g. '?2') holding the user id. UNION (not
+ * UNION ALL) makes diamonds and any stray cycle terminate. Use as `... IN (${userGroupsSql('?2')})`.
  */
-export const USER_GROUPS_CTE = `WITH RECURSIVE g(id) AS (
-    SELECT group_id FROM group_members WHERE user_id = ?2
+export const userGroupsSql = (userParam: string): string => `WITH RECURSIVE g(id) AS (
+    SELECT group_id FROM group_members WHERE user_id = ${userParam}
     UNION
     SELECT gg.parent_group_id FROM group_groups gg JOIN g ON gg.child_group_id = g.id
   ) SELECT id FROM g`;
@@ -26,18 +27,18 @@ export const atLeast = (have: Role | null, need: Role): boolean =>
  *  - null if there is no access, or the node / an ancestor is in the trash
  * With `allowTrashed`, the starting node itself may be trashed (restore / purge).
  */
-export function effectiveRole(
+export async function effectiveRole(
   ctx: Ctx,
   userId: string,
   nodeId: string,
   opts: { allowTrashed?: boolean } = {},
-): Role | null {
+): Promise<Role | null> {
   let best: Role | null = null;
   let cur: string | null = nodeId;
   // Always walk to the root: a trashed ancestor hides everything below it,
   // even from the drive owner, so we must not return early on ownership.
   for (let depth = 0; cur && depth < 10_000; depth++) {
-    const n: Pick<NodeRow, 'parent_id' | 'owner_id' | 'deleted_at'> | undefined = one(
+    const n: Pick<NodeRow, 'parent_id' | 'owner_id' | 'deleted_at'> | undefined = await one(
       ctx.db,
       'SELECT parent_id, owner_id, deleted_at FROM nodes WHERE id = ?',
       cur,
@@ -47,13 +48,13 @@ export function effectiveRole(
     if (n.owner_id === userId) best = 'owner';
     else if (best !== 'owner') {
       // Direct grant and grants to any group the user belongs to: the highest role wins.
-      const p = one<{ role: Role }>(
+      const p = await one<{ role: Role }>(
         ctx.db,
         `SELECT role FROM (
            SELECT role FROM permissions WHERE node_id = ?1 AND user_id = ?2
            UNION ALL
            SELECT gp.role FROM group_permissions gp
-             WHERE gp.node_id = ?1 AND gp.group_id IN (SELECT id FROM (${USER_GROUPS_CTE}))
+             WHERE gp.node_id = ?1 AND gp.group_id IN (${userGroupsSql('?2')})
          ) ORDER BY CASE role WHEN 'editor' THEN 2 ELSE 1 END DESC LIMIT 1`,
         cur,
         userId,
@@ -66,17 +67,17 @@ export function effectiveRole(
 }
 
 /** Load a node, enforcing a minimum role. 404 hides existence from users with no access at all. */
-export function requireRole(
+export async function requireRole(
   ctx: Ctx,
   userId: string,
   nodeId: string,
   need: Role,
   opts: { allowTrashed?: boolean } = {},
-): NodeRow {
-  const role = effectiveRole(ctx, userId, nodeId, opts);
+): Promise<NodeRow> {
+  const role = await effectiveRole(ctx, userId, nodeId, opts);
   if (role === null) throw notFound();
   if (!atLeast(role, need)) throw forbidden();
-  const node = one<NodeRow>(ctx.db, 'SELECT * FROM nodes WHERE id = ?', nodeId);
+  const node = await one<NodeRow>(ctx.db, 'SELECT * FROM nodes WHERE id = ?', nodeId);
   if (!node) throw notFound();
   return node;
 }

@@ -42,12 +42,12 @@ export async function holdFile(
   e: { nodeId: string; name: string; ownerId: string; userId: string; baseVersion: number; mime: string; reason: string; size: number },
   srcPath: string,
 ): Promise<string> {
-  const used = one<{ n: number }>(ctx.db, 'SELECT COALESCE(SUM(size),0) AS n FROM office_recovery')!.n;
+  const used = (await one<{ n: number }>(ctx.db, 'SELECT COALESCE(SUM(size),0) AS n FROM office_recovery'))!.n;
   if (used + e.size > limits.maxBytes) throw new AppError(507, 'recovery_full', 'The recovery area is full');
   const id = randomUUID();
   await mkdir(recoveryDir(ctx), { recursive: true, mode: 0o700 });
   await copyFile(srcPath, recoveryFile(ctx, id)); // not rename: the temp dir may be on another filesystem
-  run(
+  await run(
     ctx.db,
     `INSERT INTO office_recovery(id,node_id,node_name,owner_id,user_id,base_version,reason,size,mime,created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -68,26 +68,26 @@ export async function holdFile(
 /** Who may see an entry: the person whose session it was, the drive owner, and administrators. */
 const visible = (r: RecoveryRow, u: User) => r.user_id === u.id || r.owner_id === u.id || u.isAdmin;
 
-export function listFor(ctx: Ctx, user: User): RecoveryDto[] {
-  return all<RecoveryRow>(ctx.db, 'SELECT * FROM office_recovery ORDER BY created_at DESC')
+export async function listFor(ctx: Ctx, user: User): Promise<RecoveryDto[]> {
+  return (await all<RecoveryRow>(ctx.db, 'SELECT * FROM office_recovery ORDER BY created_at DESC'))
     .filter((r) => visible(r, user))
     .map((r) => ({ id: r.id, name: r.node_name, reason: r.reason, size: r.size, createdAt: r.created_at, baseVersion: r.base_version }));
 }
 
-export function getFor(ctx: Ctx, user: User, id: string): RecoveryRow {
-  const r = one<RecoveryRow>(ctx.db, 'SELECT * FROM office_recovery WHERE id = ?', id);
+export async function getFor(ctx: Ctx, user: User, id: string): Promise<RecoveryRow> {
+  const r = await one<RecoveryRow>(ctx.db, 'SELECT * FROM office_recovery WHERE id = ?', id);
   if (!r || !visible(r, user)) throw notFound();
   return r;
 }
 
 export async function removeEntry(ctx: Ctx, id: string): Promise<void> {
-  run(ctx.db, 'DELETE FROM office_recovery WHERE id = ?', id);
+  await run(ctx.db, 'DELETE FROM office_recovery WHERE id = ?', id);
   await rm(recoveryFile(ctx, id), { force: true });
 }
 
 /** Drop entries older than `days` (and their files). Returns how many were removed. */
 export async function sweep(ctx: Ctx, days: number): Promise<number> {
-  const old = all<{ id: string }>(ctx.db, 'SELECT id FROM office_recovery WHERE created_at < ?', Date.now() - days * 86_400_000);
+  const old = await all<{ id: string }>(ctx.db, 'SELECT id FROM office_recovery WHERE created_at < ?', Date.now() - days * 86_400_000);
   for (const { id } of old) await removeEntry(ctx, id);
   return old.length;
 }

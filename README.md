@@ -1,13 +1,15 @@
 # fs — self-hosted file storage with version history
 
 Upload / download, folders, per-user permissions, public share links, **full version history and rollback**.
-TypeScript, SQLite (built-in `node:sqlite`, no native modules), pluggable blob storage. Licensed AGPL-3.0.
+TypeScript, SQLite (built-in `node:sqlite`, no native modules) or PostgreSQL, pluggable blob storage. Licensed AGPL-3.0.
 
 ```bash
 npm install
 npm run build               # build the web UI (apps/web/dist)
 npm start                   # API + UI on http://127.0.0.1:3000 , data in ./data
-npm test                    # backend + storage tests (S3 tested against an in-process fake)
+npm test                    # backend + storage tests on SQLite (S3 tested against an in-process fake)
+npm run test:pg             # the same suite on PostgreSQL (in-process PGlite)
+npm run lint                # catches forgotten `await`s
 npm run typecheck           # backend + web
 ```
 
@@ -22,6 +24,7 @@ Developing the UI with hot reload: run `npm run dev` (API on :3000) and, in anot
 | `FS_DEFAULT_QUOTA_GB` | `0` | storage quota per account (0 = unlimited); admins can override per user |
 | `FS_TRUST_PROXY` | `false` | set `true` only behind a reverse proxy that **overwrites** `X-Forwarded-For`; rate limits then key on its last entry |
 | `FS_ONLYOFFICE_URL` / `FS_ONLYOFFICE_JWT_SECRET` | – | turn on Office editing, see docs/ONLYOFFICE.md |
+| `FS_DATABASE_URL` | – | `postgres://…` to use PostgreSQL instead of SQLite, see docs/POSTGRES.md |
 | `FS_LOCAL_LOGIN` | `true` | `false` disables email+password login and sign-up (use with SSO) |
 | `FS_RATE_LIMIT` | `true` | `false` turns all rate limits off |
 | `FS_WEB_DIR` | `apps/web/dist` | built web UI served by the API process |
@@ -78,6 +81,7 @@ Files over 8 MB are uploaded in 8 MB chunks with the tus protocol, so any tus cl
 - **Moving.** Select items and use *Move*, or drag rows (or the whole selection) onto a folder row or a breadcrumb. Drag-and-drop is mouse-only; the checkbox + *Move* dialog is the keyboard path.
 - **Admin console** (`/admin`, administrators only). *Users*: usage and storage limit per person (custom amount, unlimited, or the default), role (user / administrator), disable / re-enable an account, sign a user out everywhere, reset a local password, add a local user. *Audit log*: who changed what, for every admin action. *Overview*: totals, the server settings in effect, and the maintenance tools (clean unused data, apply version retention). *Host status*: live CPU (per core), memory, disk of the data volume, load, uptime, event-loop delay, database/staging sizes, active sign-ins and uploads, request and error counts, health checks (database, data directory, storage backend) and warnings when disk space, memory or load look dangerous; refreshes every 5 seconds with a 5-minute trend. Safeguards, enforced on the server: you cannot disable or demote yourself, the last active administrator cannot be removed, a disabled account loses its sessions immediately and cannot sign in by any method (password, LDAP, OIDC), and its files and shares stay as they were. With SSO, a role set here is re-applied from the directory group / claim at the person's next sign-in if a mapping is configured.
 - **Single sign-on.** LDAP / Active Directory password login and OpenID Connect (Entra ID, Okta, Keycloak, Google…), see [docs/SSO.md](docs/SSO.md). People are matched by the provider's immutable id, never by email; nobody becomes admin by signing in first; `FS_LOCAL_LOGIN=false` makes it SSO-only. Tested against in-process fakes only — follow the verification checklist in the guide before relying on it.
+- **PostgreSQL (optional).** Set `FS_DATABASE_URL=postgres://…` to keep metadata in PostgreSQL; `npm run migrate-db -w @fs/server` copies an existing SQLite installation over (all-or-nothing, refuses a non-empty destination). The whole test suite passes on both databases; a real server over the network was not available to test against. **One `fs` process per database** — rate limits, download links, SSO login state and upload staging are still per-process. See [docs/POSTGRES.md](docs/POSTGRES.md).
 - **Trash.** Delete = trash (hides the whole subtree). Purge deletes metadata; `gcBlobs` reclaims unreferenced blob files (admin: `POST /api/admin/gc`).
 
 ## API (all JSON, `Authorization: Bearer <token>` unless noted)
@@ -115,7 +119,7 @@ A private repo depends on `@fs/core`, registers `Plugin`s (extra routes, SSO, au
 
 ## Not done yet
 
-Postgres adapter, OnlyOffice *editing* through public share links (viewing works).
+Running several `fs` processes against one database (shared rate limits / SSO state / upload staging), OnlyOffice *editing* through public share links (viewing works).
 
 ## Testing against a real bucket
 

@@ -177,7 +177,9 @@ export function HostTab() {
           <h2 className="share-subhead">{t('hostStorage')}</h2>
           <dl className="kv">
             <dt>{t('hostDatabase')}</dt>
-            <dd>{formatSize(s.storage.databaseBytes)}</dd>
+            <dd>
+              {s.storage.databaseEngine === 'postgres' ? 'PostgreSQL' : 'SQLite'} · {formatSize(s.storage.databaseBytes)}
+            </dd>
             <dt>{t('adminBlobs')}</dt>
             <dd>
               {s.storage.blobCount} · {formatSize(s.storage.blobBytes)}

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Ctx } from './context';
-import { isUniqueViolation, one, run, tx } from './db';
+import { inTx, type Ctx } from './context';
+import { isUniqueViolation, one, run } from './db';
 import { AppError } from './errors';
 import { hashPassword, randomToken, sha256, verifyPassword } from './security';
 import type { User, UserRow } from './types';
@@ -28,8 +28,8 @@ function recordFailure(email: string): void {
   else f.count++;
 }
 
-export function toUser(ctx: Ctx, row: UserRow): User {
-  const root = one<{ id: string }>(
+export async function toUser(ctx: Ctx, row: UserRow): Promise<User> {
+  const root = await one<{ id: string }>(
     ctx.db,
     'SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL',
     row.id,
@@ -39,11 +39,11 @@ export function toUser(ctx: Ctx, row: UserRow): User {
 }
 
 /** Insert a user and their (empty) root folder. The caller wraps this in a transaction. */
-export function insertUser(
+export async function insertUser(
   ctx: Ctx,
   u: { id: string; email: string; name: string; passwordHash: string; isAdmin: boolean; now: number },
-): void {
-  run(
+): Promise<void> {
+  await run(
     ctx.db,
     'INSERT INTO users(id,email,name,password_hash,is_admin,created_at) VALUES (?,?,?,?,?,?)',
     u.id,
@@ -53,7 +53,7 @@ export function insertUser(
     u.isAdmin ? 1 : 0,
     u.now,
   );
-  run(
+  await run(
     ctx.db,
     "INSERT INTO nodes(id,parent_id,name,type,owner_id,created_at,updated_at) VALUES (?,NULL,'','folder',?,?,?)",
     randomUUID(),
@@ -71,7 +71,7 @@ export async function register(
   if (!EMAIL_RE.test(email) || email.length > 254) throw new AppError(400, 'invalid_email');
   if (input.password.length < 8) throw new AppError(400, 'weak_password', 'Password too short');
 
-  const count = one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users')!.n;
+  const count = (await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users'))!.n;
   // The very first account bootstraps the instance even when registration is closed.
   if (count > 0 && !ctx.config.allowRegistration) {
     throw new AppError(403, 'registration_closed', 'Registration is disabled');
@@ -80,16 +80,16 @@ export async function register(
   const id = randomUUID();
   const now = Date.now();
   try {
-    tx(ctx.db, () => {
-      const first = one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users')!.n === 0;
-      insertUser(ctx, { id, email, name: input.name.trim(), passwordHash, isAdmin: first, now });
+    await inTx(ctx, async (ctx) => {
+      const first = (await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users'))!.n === 0;
+      await insertUser(ctx, { id, email, name: input.name.trim(), passwordHash, isAdmin: first, now });
     });
   } catch (err) {
     if (isUniqueViolation(err)) throw new AppError(409, 'email_taken', 'Email already registered');
     throw err;
   }
   ctx.events.emit('user.registered', { userId: id });
-  return toUser(ctx, one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id)!);
+  return toUser(ctx, (await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id))!);
 }
 
 export async function login(
@@ -99,7 +99,7 @@ export async function login(
 ): Promise<{ token: string; user: User }> {
   const email = emailRaw.trim().toLowerCase();
   checkLoginRate(email);
-  const row = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE email = ?', email);
+  const row = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE email = ?', email);
   dummyHash ??= hashPassword('dummy-password-for-timing');
   const ok = await verifyPassword(password, row ? row.password_hash : await dummyHash);
   if (!row || !ok) {
@@ -111,7 +111,7 @@ export async function login(
   failures.delete(email);
   const token = randomToken();
   const now = Date.now();
-  run(
+  await run(
     ctx.db,
     'INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES (?,?,?,?)',
     sha256(token),
@@ -119,31 +119,31 @@ export async function login(
     now,
     now + ctx.config.sessionTtlMs,
   );
-  return { token, user: toUser(ctx, row) };
+  return { token, user: await toUser(ctx, row) };
 }
 
-export function authenticate(ctx: Ctx, token: string): User | null {
-  const s = one<{ user_id: string; expires_at: number }>(
+export async function authenticate(ctx: Ctx, token: string): Promise<User | null> {
+  const s = await one<{ user_id: string; expires_at: number }>(
     ctx.db,
     'SELECT user_id, expires_at FROM sessions WHERE token_hash = ?',
     sha256(token),
   );
   if (!s) return null;
   if (s.expires_at <= Date.now()) {
-    run(ctx.db, 'DELETE FROM sessions WHERE token_hash = ?', sha256(token));
+    await run(ctx.db, 'DELETE FROM sessions WHERE token_hash = ?', sha256(token));
     return null;
   }
-  const row = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', s.user_id);
+  const row = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', s.user_id);
   // A disabled account stops working at once, even with a session issued earlier.
   return row && row.disabled_at === null ? toUser(ctx, row) : null;
 }
 
 /** A user by id, or null if they do not exist or are disabled. For token-authenticated integrations. */
-export function userById(ctx: Ctx, id: string): User | null {
-  const row = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id);
+export async function userById(ctx: Ctx, id: string): Promise<User | null> {
+  const row = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id);
   return row && row.disabled_at === null ? toUser(ctx, row) : null;
 }
 
-export function logout(ctx: Ctx, token: string): void {
-  run(ctx.db, 'DELETE FROM sessions WHERE token_hash = ?', sha256(token));
+export async function logout(ctx: Ctx, token: string): Promise<void> {
+  await run(ctx.db, 'DELETE FROM sessions WHERE token_hash = ?', sha256(token));
 }

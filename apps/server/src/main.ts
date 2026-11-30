@@ -10,6 +10,7 @@ import { officePluginFromEnv } from '@fs/onlyoffice';
 
 const config = defaultConfig({
   dataDir: process.env.FS_DATA_DIR ?? './data',
+  databaseUrl: process.env.FS_DATABASE_URL || undefined,
   maxUploadBytes: Number(process.env.FS_MAX_UPLOAD_BYTES ?? 5 * 1024 ** 3),
   allowRegistration: process.env.FS_ALLOW_REGISTRATION !== 'false',
   defaultQuotaBytes: Math.round(Number(process.env.FS_DEFAULT_QUOTA_GB ?? 0) * 1024 ** 3),
@@ -37,7 +38,15 @@ if (sso) console.log(`single sign-on enabled (local password login ${config.loca
 const office = officePluginFromEnv(process.env);
 if (office) console.log('OnlyOffice integration enabled');
 
-const ctx = createContext(config, { blobs });
+let ctx;
+try {
+  ctx = await createContext(config, { blobs });
+} catch (err) {
+  // Say what failed without echoing the connection string (it contains the password).
+  console.error(`Could not open the database (${config.databaseUrl ? 'PostgreSQL' : config.dbPath}): ${(err as Error).message}`);
+  process.exit(1);
+}
+console.log(`database: ${ctx.db.dialect === 'postgres' ? 'PostgreSQL' : `SQLite (${config.dbPath})`}`);
 const app = createApp(ctx, [sso, office].filter((p): p is NonNullable<typeof p> => !!p));
 
 // Discard abandoned resumable uploads (on start, then hourly).

@@ -1,20 +1,21 @@
+import { testContext } from './testdb';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createApp, createContext, defaultConfig, uploads, type Ctx } from '../src';
+import { createApp, uploads, type Ctx, run } from '../src';
 
 let dir: string;
 let ctx: Ctx;
 let app: ReturnType<typeof createApp>;
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'fs-tus-'));
-  ctx = createContext(defaultConfig({ dataDir: dir }));
+  ctx = await testContext({ dataDir: dir });
   app = createApp(ctx);
 });
-afterEach(() => {
-  ctx.db.close();
+afterEach(async () => {
+  await ctx.db.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -216,7 +217,7 @@ describe('tus resumable uploads', () => {
     const url = (await create(a, a.rootId, 'old.txt', 5)).headers.get('location')!;
     await patch(a, url, 0, 'ab');
     const id = url.split('/').pop()!;
-    ctx.db.prepare('UPDATE uploads SET expires_at = ? WHERE id = ?').run(Date.now() - 1, id);
+    await run(ctx.db, 'UPDATE uploads SET expires_at = ? WHERE id = ?', Date.now() - 1, id);
     expect((await head(a, url)).status).toBe(404); // treated as gone even before the sweep
     expect(existsSync(join(dir, 'uploads', id))).toBe(true);
     expect(await uploads.sweepUploads(ctx)).toBe(1);
@@ -230,7 +231,7 @@ describe('tus resumable uploads', () => {
     // simulate: all bytes on disk, row says "processing", but the process died before finishing
     const { writeFileSync } = await import('node:fs');
     writeFileSync(join(dir, 'uploads', id), 'crash');
-    ctx.db.prepare("UPDATE uploads SET received = 5, status = 'processing' WHERE id = ?").run(id);
+    await run(ctx.db, "UPDATE uploads SET received = 5, status = 'processing' WHERE id = ?", id);
     createApp(ctx); // a "new process" starting up on the same data
     const done = await untilSettled(a, url);
     expect(done.headers.get('upload-status')).toBe('done');

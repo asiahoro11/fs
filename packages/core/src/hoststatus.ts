@@ -36,6 +36,7 @@ export interface HostStatus {
   };
   storage: {
     databaseBytes: number;
+    databaseEngine: 'sqlite' | 'postgres';
     blobBytes: number;
     blobCount: number;
     /** Resumable-upload staging, temp files, held Office edits. */
@@ -119,6 +120,14 @@ async function dirBytes(dir: string, budget = { left: 20_000 }): Promise<number>
   return sum;
 }
 
+/** Size of the database: the file for SQLite, pg_database_size() for PostgreSQL. */
+async function databaseBytes(ctx: Ctx): Promise<number> {
+  if (ctx.db.dialect === 'postgres') {
+    return (await one<{ n: number }>(ctx.db, 'SELECT pg_database_size(current_database()) AS n'))?.n ?? 0;
+  }
+  return fileBytes(ctx.config.dbPath);
+}
+
 const fileBytes = (p: string) => stat(p).then((s) => s.size, () => 0);
 
 /** Turn raw numbers into operator-facing warnings (codes the UI translates). Pure, so it is easy to test. */
@@ -158,7 +167,7 @@ export async function hostStatus(ctx: Ctx, actor: User): Promise<HostStatus> {
   {
     const t0 = performance.now();
     try {
-      one(ctx.db, 'SELECT 1');
+      await one(ctx.db, 'SELECT 1');
       checks.push({ id: 'database', ok: true, ms: Math.round((performance.now() - t0) * 10) / 10 });
     } catch (e) {
       checks.push({ id: 'database', ok: false, ms: null, detail: (e as Error).message });
@@ -188,10 +197,10 @@ export async function hostStatus(ctx: Ctx, actor: User): Promise<HostStatus> {
     /* unsupported platform */
   }
 
-  const blobs = one<{ n: number; c: number }>(ctx.db, 'SELECT COALESCE(SUM(size),0) AS n, COUNT(*) AS c FROM blobs')!;
+  const blobs = (await one<{ n: number; c: number }>(ctx.db, 'SELECT COALESCE(SUM(size),0) AS n, COUNT(*) AS c FROM blobs'))!;
   const [dbBytes, walBytes, uploads, tmp, recovery] = await Promise.all([
-    fileBytes(ctx.config.dbPath),
-    fileBytes(`${ctx.config.dbPath}-wal`),
+    databaseBytes(ctx),
+    ctx.db.dialect === 'sqlite' ? fileBytes(`${ctx.config.dbPath}-wal`) : Promise.resolve(0),
     dirBytes(join(dataDir, 'uploads')),
     dirBytes(join(dataDir, 'tmp')),
     dirBytes(join(dataDir, 'recovery')),
@@ -227,10 +236,10 @@ export async function hostStatus(ctx: Ctx, actor: User): Promise<HostStatus> {
       heapTotal: mem.heapTotal,
       eventLoopLagMs: { p50: round(lag.p50), p99: round(lag.p99), max: round(lag.max) },
     },
-    storage: { databaseBytes: dbBytes + walBytes, blobBytes: blobs.n, blobCount: blobs.c, stagingBytes: uploads + tmp + recovery },
+    storage: { databaseEngine: ctx.db.dialect, databaseBytes: dbBytes + walBytes, blobBytes: blobs.n, blobCount: blobs.c, stagingBytes: uploads + tmp + recovery },
     activity: {
-      activeSessions: one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?', now)!.n,
-      openUploads: one<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM uploads WHERE status IN ('uploading','processing')")!.n,
+      activeSessions: (await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?', now))!.n,
+      openUploads: (await one<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM uploads WHERE status IN ('uploading','processing')"))!.n,
       requests: ctx.stats.requests,
       clientErrors: ctx.stats.clientErrors,
       serverErrors: ctx.stats.serverErrors,

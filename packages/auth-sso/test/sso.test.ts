@@ -1,9 +1,10 @@
+import { testContext } from '../../core/test/testdb';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OAuth2Server } from 'oauth2-mock-server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { RateLimiter, createApp, createContext, defaultConfig, type Ctx } from '@fs/core';
+import { RateLimiter, createApp, type Ctx, one } from '@fs/core';
 import { ssoConfigFromEnv, ssoPlugin, type SsoConfig } from '../src';
 import { BASE, SVC, startFakeLdap, type FakeLdap } from './fake-ldap';
 
@@ -55,13 +56,13 @@ function boot(env: Record<string, string>, configure?: (c: SsoConfig) => void) {
   app = createApp(ctx, [ssoPlugin(cfg)]);
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'fs-sso-'));
-  ctx = createContext(defaultConfig({ dataDir: dir }));
+  ctx = await testContext({ dataDir: dir });
   claims = {};
 });
-afterEach(() => {
-  ctx.db.close();
+afterEach(async () => {
+  await ctx.db.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -142,7 +143,7 @@ describe('OIDC', () => {
     expect(ok.loc.searchParams.get('sso')).toBeTruthy();
     const replay = await app.request(ok.callbackUrl.pathname + ok.callbackUrl.search, { headers: { cookie: ok.cookie } });
     expect(new URL(replay.headers.get('location')!).searchParams.get('sso_error')).toBe('login_expired');
-    expect((ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n).toBe(1);
+    expect((await one(ctx.db, 'SELECT COUNT(*) AS n FROM users') as { n: number }).n).toBe(1);
   });
 
   it('reports an IdP denial without creating anything', async () => {
@@ -166,7 +167,7 @@ describe('OIDC', () => {
     expect((await oidcLogin()).loc.searchParams.get('sso_error')).toBe('domain_not_allowed');
     claims = { sub: 'u3', email: 'x@partner.example', email_verified: true };
     expect((await oidcLogin()).loc.searchParams.get('sso')).toBeTruthy();
-    expect((ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n).toBe(1);
+    expect((await one(ctx.db, 'SELECT COUNT(*) AS n FROM users') as { n: number }).n).toBe(1);
   });
 
   it('with a custom email claim (e.g. Entra upn) the verified flag does not apply, but linking by email never does either', async () => {
@@ -188,7 +189,7 @@ describe('OIDC', () => {
     boot(oidcEnv({ FS_OIDC_LINK_BY_EMAIL: 'true' }));
     const linked = await json(await exchange((await oidcLogin()).loc.searchParams.get('sso')!));
     expect(linked.user.email).toBe('erin@corp.example');
-    expect((ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n).toBe(1);
+    expect((await one(ctx.db, 'SELECT COUNT(*) AS n FROM users') as { n: number }).n).toBe(1);
   });
 
   it('maps an admin claim on every login, and the e-mail allow-list can only promote', async () => {
@@ -209,7 +210,7 @@ describe('OIDC', () => {
     boot(oidcEnv({ FS_SSO_SESSION_HOURS: '2' }));
     claims = { sub: 's', email: 's@corp.example', email_verified: true };
     await oidcLogin();
-    const row = ctx.db.prepare('SELECT created_at, expires_at FROM sessions').get() as { created_at: number; expires_at: number };
+    const row = await one(ctx.db, 'SELECT created_at, expires_at FROM sessions') as { created_at: number; expires_at: number };
     expect(row.expires_at - row.created_at).toBe(2 * 3600_000);
   });
 
@@ -254,7 +255,7 @@ describe('LDAP sign-in route', () => {
     expect((await login('alice', 'wrong')).status).toBe(401);
     expect((await login('ghost', 'x')).status).toBe(401);
     expect((await login('alice', '')).status).toBe(401);
-    expect((ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n).toBe(0);
+    expect((await one(ctx.db, 'SELECT COUNT(*) AS n FROM users') as { n: number }).n).toBe(0);
   });
 
   it('throttles repeated failures per username and per IP', async () => {

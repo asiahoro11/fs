@@ -1,10 +1,11 @@
+import { testContext } from '../../core/test/testdb';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { RateLimiter, createApp, createContext, defaultConfig, type Ctx } from '@fs/core';
+import { RateLimiter, createApp, type Ctx, run } from '@fs/core';
 import { existsSync } from 'node:fs';
 import { officeConfigFromEnv, officePlugin, signJwt, verifyJwt, type OfficeConfig } from '../src';
 import { recoveryFile, sweep } from '../src/recovery';
@@ -47,12 +48,12 @@ let ctx: Ctx;
 let app: ReturnType<typeof createApp>;
 let cfg: OfficeConfig;
 
-beforeEach(() => {
+beforeEach(async () => {
   dsHits.length = 0;
   evilHits.length = 0;
   dsReply = { status: 200, body: 'edited bytes' };
   dir = mkdtempSync(join(tmpdir(), 'fs-office-'));
-  ctx = createContext(defaultConfig({ dataDir: dir }));
+  ctx = await testContext({ dataDir: dir });
   cfg = {
     url: 'https://office.example.com',
     internalUrl: dsBase,
@@ -65,8 +66,8 @@ beforeEach(() => {
   };
   app = createApp(ctx, [officePlugin(cfg)]);
 });
-afterEach(() => {
-  ctx.db.close();
+afterEach(async () => {
+  await ctx.db.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -271,7 +272,7 @@ describe('public share links', () => {
 
     const second = await shared();
     const u2 = new URL((await (await cfgFor(second.token, second.id)).json()).config.document.url);
-    ctx.db.prepare('UPDATE share_links SET expires_at = 1 WHERE id = ?').run(second.shareId);
+    await run(ctx.db, 'UPDATE share_links SET expires_at = 1 WHERE id = ?', second.shareId);
     expect((await app.request(u2.pathname + u2.search)).status).toBe(404);
   });
 
@@ -434,10 +435,10 @@ describe('save callback', () => {
     const { a, id, key, cbUrl } = await opened();
     // quota full
     dsReply = { status: 200, body: 'x'.repeat(100) };
-    ctx.db.prepare('UPDATE users SET quota_bytes = 50 WHERE id = ?').run(a.id);
+    await run(ctx.db, 'UPDATE users SET quota_bytes = 50 WHERE id = ?', a.id);
     expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 0 }); // acknowledged: we hold it now
     expect(await a.text(id)).toBe('v1 bytes');
-    ctx.db.prepare('UPDATE users SET quota_bytes = NULL WHERE id = ?').run(a.id);
+    await run(ctx.db, 'UPDATE users SET quota_bytes = NULL WHERE id = ?', a.id);
     // editor rights removed mid-session
     const b = await signup('b@example.com');
     await a.json('PUT', `/api/nodes/${id}/permissions`, { email: 'b@example.com', role: 'editor' });
@@ -464,9 +465,9 @@ describe('recovery area', () => {
     const id = await a.upload('Report.docx', 'v1 bytes');
     const c = await openConfig(a, id);
     dsReply = { status: 200, body: 'held edit bytes' };
-    ctx.db.prepare('UPDATE users SET quota_bytes = 5 WHERE id = ?').run(a.id);
+    await run(ctx.db, 'UPDATE users SET quota_bytes = 5 WHERE id = ?', a.id);
     await callbackFor(c.config.editorConfig.callbackUrl, c.config.document.key).send();
-    ctx.db.prepare('UPDATE users SET quota_bytes = NULL WHERE id = ?').run(a.id);
+    await run(ctx.db, 'UPDATE users SET quota_bytes = NULL WHERE id = ?', a.id);
     const entry = ((await a.json('GET', '/api/office/recovery')).entries as Array<{ id: string }>)[0]!;
     return { a, id, entry };
   }
@@ -480,7 +481,7 @@ describe('recovery area', () => {
     // guest holds a session of their own, then loses their rights -> owner (a) and admin (root) can see it
     const gc = await openConfig(guest, id);
     await a.req('DELETE', `/api/nodes/${id}/permissions/${guest.id}`);
-    ctx.db.prepare('UPDATE users SET quota_bytes = NULL').run();
+    await run(ctx.db, 'UPDATE users SET quota_bytes = NULL');
     await callbackFor(gc.config.editorConfig.callbackUrl, gc.config.document.key).send();
 
     expect(((await guest.json('GET', '/api/office/recovery')).entries as unknown[]).length).toBe(1);
@@ -502,11 +503,11 @@ describe('recovery area', () => {
 
   it('retries: still refused while the cause remains, saved (and removed from the list) once it is fixed', async () => {
     const { a, id, entry } = await held();
-    ctx.db.prepare('UPDATE users SET quota_bytes = 5 WHERE id = ?').run(a.id);
+    await run(ctx.db, 'UPDATE users SET quota_bytes = 5 WHERE id = ?', a.id);
     const still = await a.req('POST', `/api/office/recovery/${entry.id}/retry`);
     expect(still.status).toBe(507);
     expect(((await a.json('GET', '/api/office/recovery')).entries as unknown[]).length).toBe(1);
-    ctx.db.prepare('UPDATE users SET quota_bytes = NULL WHERE id = ?').run(a.id);
+    await run(ctx.db, 'UPDATE users SET quota_bytes = NULL WHERE id = ?', a.id);
     expect((await a.req('POST', `/api/office/recovery/${entry.id}/retry`)).status).toBe(204);
     expect(await a.text(id)).toBe('held edit bytes');
     expect((await a.json('GET', `/api/nodes/${id}/versions`)).versions[0].comment).toBe('Recovered edit (OnlyOffice)');
@@ -534,7 +535,7 @@ describe('recovery area', () => {
     expect((await a.json('GET', '/api/office/recovery')).entries).toEqual([]);
 
     const second = await held('b@example.com');
-    ctx.db.prepare('UPDATE office_recovery SET created_at = ?').run(Date.now() - 40 * 86_400_000);
+    await run(ctx.db, 'UPDATE office_recovery SET created_at = ?', Date.now() - 40 * 86_400_000);
     expect(await sweep(ctx, 30)).toBe(1);
     expect(existsSync(recoveryFile(ctx, second.entry.id))).toBe(false);
 
@@ -543,7 +544,7 @@ describe('recovery area', () => {
     const tid = await third.upload('Big.docx', 'x');
     const tc = await openConfig(third, tid);
     dsReply = { status: 200, body: 'this edit is longer than ten bytes' };
-    ctx.db.prepare('UPDATE users SET quota_bytes = 1 WHERE id = ?').run(third.id);
+    await run(ctx.db, 'UPDATE users SET quota_bytes = 1 WHERE id = ?', third.id);
     expect(await (await callbackFor(tc.config.editorConfig.callbackUrl, tc.config.document.key).send()).json()).toEqual({ error: 1 });
   });
 });

@@ -1,5 +1,5 @@
 import type { Ctx } from './context';
-import { USER_GROUPS_CTE } from './acl';
+import { userGroupsSql } from './acl';
 import { all, one, run } from './db';
 import { AppError } from './errors';
 
@@ -7,13 +7,13 @@ import { AppError } from './errors';
  * Bytes a drive owner is charged for: every distinct blob referenced by any version (all history,
  * trash included until purged) of nodes they own. Identical content is stored, and counted, once.
  */
-export function usedBytes(ctx: Ctx, ownerId: string): number {
-  return one<{ n: number }>(
+export async function usedBytes(ctx: Ctx, ownerId: string): Promise<number> {
+  return (await one<{ n: number }>(
     ctx.db,
     `SELECT COALESCE(SUM(size), 0) AS n FROM blobs WHERE hash IN (
        SELECT v.blob_hash FROM versions v JOIN nodes n ON n.id = v.node_id WHERE n.owner_id = ?)`,
     ownerId,
-  )!.n;
+  ))!.n;
 }
 
 export type QuotaSource = 'user' | 'group' | 'default';
@@ -26,12 +26,11 @@ export type QuotaSource = 'user' | 'group' | 'default';
  *  3. the instance default.
  * 0 always means unlimited.
  */
-export function effectiveQuota(ctx: Ctx, userId: string): { bytes: number; source: QuotaSource; group?: string; inherited: number; inheritedSource: QuotaSource; inheritedGroup?: string } {
-  const own = one<{ quota_bytes: number | null }>(ctx.db, 'SELECT quota_bytes FROM users WHERE id = ?', userId)?.quota_bytes ?? null;
-  const tiers = all<{ name: string; quota_bytes: number }>(
+export async function effectiveQuota(ctx: Ctx, userId: string): Promise<{ bytes: number; source: QuotaSource; group?: string; inherited: number; inheritedSource: QuotaSource; inheritedGroup?: string }> {
+  const own = (await one<{ quota_bytes: number | null }>(ctx.db, 'SELECT quota_bytes FROM users WHERE id = ?', userId))?.quota_bytes ?? null;
+  const tiers = await all<{ name: string; quota_bytes: number }>(
     ctx.db,
-    `SELECT name, quota_bytes FROM groups WHERE quota_bytes IS NOT NULL AND id IN (SELECT id FROM (${USER_GROUPS_CTE}))`,
-    '', // ?1 is unused by the CTE (it takes the user as ?2) but numbered parameters must be bound in order
+    `SELECT name, quota_bytes FROM groups WHERE quota_bytes IS NOT NULL AND id IN (${userGroupsSql('?1')})`,
     userId,
   );
   let inherited: { bytes: number; source: QuotaSource; group?: string };
@@ -46,37 +45,37 @@ export function effectiveQuota(ctx: Ctx, userId: string): { bytes: number; sourc
 }
 
 /** Effective quota in bytes; 0 = unlimited. */
-export function quotaFor(ctx: Ctx, userId: string): number {
-  return effectiveQuota(ctx, userId).bytes;
+export async function quotaFor(ctx: Ctx, userId: string): Promise<number> {
+  return (await effectiveQuota(ctx, userId)).bytes;
 }
 
-export function storageInfo(ctx: Ctx, userId: string): { used: number; quota: number } {
-  return { used: usedBytes(ctx, userId), quota: quotaFor(ctx, userId) };
+export async function storageInfo(ctx: Ctx, userId: string): Promise<{ used: number; quota: number }> {
+  return { used: await usedBytes(ctx, userId), quota: await quotaFor(ctx, userId) };
 }
 
 const exceeded = () => new AppError(507, 'quota_exceeded', 'Storage quota exceeded');
 
 /** Reject early (before any bytes are sent) when a declared upload size can never fit. */
-export function assertFits(ctx: Ctx, ownerId: string, incomingBytes: number): void {
-  const quota = quotaFor(ctx, ownerId);
-  if (quota > 0 && usedBytes(ctx, ownerId) + incomingBytes > quota) throw exceeded();
+export async function assertFits(ctx: Ctx, ownerId: string, incomingBytes: number): Promise<void> {
+  const quota = await quotaFor(ctx, ownerId);
+  if (quota > 0 && await usedBytes(ctx, ownerId) + incomingBytes > quota) throw exceeded();
 }
 
 /** Exact check for a received blob: content the owner already stores costs nothing extra. */
-export function assertBlobFits(ctx: Ctx, ownerId: string, blob: { hash: string; size: number }): void {
-  const quota = quotaFor(ctx, ownerId);
+export async function assertBlobFits(ctx: Ctx, ownerId: string, blob: { hash: string; size: number }): Promise<void> {
+  const quota = await quotaFor(ctx, ownerId);
   if (quota <= 0) return;
-  const already = one(
+  const already = await one(
     ctx.db,
     `SELECT 1 FROM versions v JOIN nodes n ON n.id = v.node_id WHERE n.owner_id = ? AND v.blob_hash = ? LIMIT 1`,
     ownerId,
     blob.hash,
   );
-  if (!already && usedBytes(ctx, ownerId) + blob.size > quota) throw exceeded();
+  if (!already && await usedBytes(ctx, ownerId) + blob.size > quota) throw exceeded();
 }
 
-export function setUserQuota(ctx: Ctx, userId: string, quotaBytes: number | null): void {
+export async function setUserQuota(ctx: Ctx, userId: string, quotaBytes: number | null): Promise<void> {
   if (quotaBytes !== null && (!Number.isSafeInteger(quotaBytes) || quotaBytes < 0)) throw new AppError(400, 'invalid_quota');
-  const r = run(ctx.db, 'UPDATE users SET quota_bytes = ? WHERE id = ?', quotaBytes, userId);
+  const r = await run(ctx.db, 'UPDATE users SET quota_bytes = ? WHERE id = ?', quotaBytes, userId);
   if (r.changes === 0) throw new AppError(404, 'not_found', 'No such user');
 }

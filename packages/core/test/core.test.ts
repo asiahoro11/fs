@@ -1,3 +1,4 @@
+import { testContext } from './testdb';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -5,19 +6,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseVmStat } from '../src/hoststatus';
-import { RateLimiter, admin, warningsFor, type HostStatus, createApp, createContext, defaultConfig, files, loginExternal, type Ctx, type ExternalLogin, type User } from '../src';
+import { RateLimiter, admin, warningsFor, type HostStatus, createApp, files, loginExternal, type Ctx, type ExternalLogin, type User, run, one } from '../src';
 
 let dir: string;
 let ctx: Ctx;
 let app: ReturnType<typeof createApp>;
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'fs-test-'));
-  ctx = createContext(defaultConfig({ dataDir: dir }));
+  ctx = await testContext({ dataDir: dir });
   app = createApp(ctx);
 });
-afterEach(() => {
-  ctx.db.close();
+afterEach(async () => {
+  await ctx.db.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -142,11 +143,11 @@ describe('admin console', () => {
     expect((await patch(root, rootId, { quotaBytes: 5, name: 'Root Admin' })).status).toBe(200); // harmless changes are fine
     // defence in depth for a stale/impersonated actor: the sole active admin cannot be removed
     const ghost: User = { id: 'ghost', email: 'ghost@x.co', name: 'g', isAdmin: true, rootId: 'r' };
-    expect(() => admin.updateUser(ctx, ghost, rootId, { isAdmin: false })).toThrowError(/last active administrator/);
-    expect(() => admin.updateUser(ctx, ghost, rootId, { disabled: true })).toThrowError(/last active administrator/);
+    await expect(admin.updateUser(ctx, ghost, rootId, { isAdmin: false })).rejects.toThrowError(/last active administrator/);
+    await expect(admin.updateUser(ctx, ghost, rootId, { disabled: true })).rejects.toThrowError(/last active administrator/);
     const admins = await signup('second@example.com');
     await root.json('PATCH', `/api/admin/users/${(await admins.json('GET', '/api/me')).user.id}`, { isAdmin: true });
-    expect(admin.updateUser(ctx, ghost, rootId, { isAdmin: false }).isAdmin).toBe(false); // now another admin exists
+    expect((await admin.updateUser(ctx, ghost, rootId, { isAdmin: false })).isAdmin).toBe(false); // now another admin exists
   });
 
   it('disabling kills existing sessions at once and blocks every way of signing in; enabling restores it', async () => {
@@ -264,7 +265,7 @@ describe('host status', () => {
     expect(after.activity.requests).toBeGreaterThan(before.activity.requests);
     expect(after.activity.clientErrors).toBeGreaterThanOrEqual(before.activity.clientErrors + 2);
     expect(after.activity.serverErrors).toBe(0);
-    ctx.db.prepare("INSERT INTO uploads(id,user_id,parent_id,name,mime,length,received,status,created_at,updated_at,expires_at) VALUES ('u1',(SELECT id FROM users LIMIT 1),'p','n','m',1,0,'uploading',1,1,9999999999999)").run();
+    await run(ctx.db, "INSERT INTO uploads(id,user_id,parent_id,name,mime,length,received,status,created_at,updated_at,expires_at) VALUES ('u1',(SELECT id FROM users LIMIT 1),'p','n','m',1,0,'uploading',1,1,9999999999999)");
     expect(((await root.json('GET', '/api/admin/host')) as HostStatus).activity.openUploads).toBe(1);
   });
 
@@ -337,8 +338,8 @@ describe('external identities (SSO / directory)', () => {
     const b = await loginExternal(ctx, base({ name: 'Renamed' }));
     expect(b.user.id).toBe(a.user.id);
     expect(b.user.name).toBe('Renamed');
-    expect((ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n).toBe(1);
-    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM nodes WHERE owner_id = ? AND parent_id IS NULL').get(a.user.id)).toEqual({ n: 1 });
+    expect((await one(ctx.db, 'SELECT COUNT(*) AS n FROM users') as { n: number }).n).toBe(1);
+    expect(await one(ctx.db, 'SELECT COUNT(*) AS n FROM nodes WHERE owner_id = ? AND parent_id IS NULL', a.user.id)).toEqual({ n: 1 });
   });
 
   it('matches by (provider, subject), so an email change at the provider does not create or hijack accounts', async () => {
@@ -376,7 +377,7 @@ describe('external identities (SSO / directory)', () => {
 
   it('gives sessions the requested lifetime; the password of a provisioned user is unusable', async () => {
     const s = await loginExternal(ctx, base({ sessionTtlMs: 5000 }));
-    const row = ctx.db.prepare('SELECT created_at, expires_at FROM sessions').get() as { created_at: number; expires_at: number };
+    const row = await one(ctx.db, 'SELECT created_at, expires_at FROM sessions') as { created_at: number; expires_at: number };
     expect(row.expires_at - row.created_at).toBe(5000);
     const res = await app.request('/api/auth/login', {
       method: 'POST',
@@ -865,7 +866,7 @@ describe('version retention', () => {
     const a = await signup('age@example.com');
     const id = (await (await a.upload(a.rootId, 'a.txt', 'one')).json()).node.id;
     await a.upload(a.rootId, 'a.txt', 'two');
-    ctx.db.prepare('UPDATE versions SET created_at = ? WHERE node_id = ? AND version_no = 1').run(Date.now() - 10 * 86400_000, id);
+    await run(ctx.db, 'UPDATE versions SET created_at = ? WHERE node_id = ? AND version_no = 1', Date.now() - 10 * 86400_000, id);
     ctx.config.versionKeepMs = 7 * 86400_000;
     await a.upload(a.rootId, 'a.txt', 'three');
     expect((await versionNos(a, id)).sort()).toEqual([2, 3]);
@@ -876,9 +877,9 @@ describe('version retention', () => {
     let id = '';
     for (let i = 1; i <= 4; i++) id = (await (await a.upload(a.rootId, 'o.txt', `v${i}`)).json()).node.id;
     expect(await versionNos(a, id)).toHaveLength(4);
-    expect(files.pruneAllVersions(ctx)).toBe(0);
+    expect(await files.pruneAllVersions(ctx)).toBe(0);
     ctx.config.versionKeepLast = 1;
-    expect(files.pruneAllVersions(ctx)).toBe(3);
+    expect(await files.pruneAllVersions(ctx)).toBe(3);
     expect(await versionNos(a, id)).toEqual([4]);
     expect(await files.gcBlobs(ctx, { graceMs: 0 })).toBe(3); // blobs of pruned versions are reclaimed
   });
@@ -987,7 +988,7 @@ describe('versions & rollback', () => {
     const a = await signup('a@x.com');
     await a.upload(a.rootId, 'one.txt', 'dup');
     await a.upload(a.rootId, 'two.txt', 'dup');
-    const n = ctx.db.prepare('SELECT COUNT(*) AS n FROM blobs').get() as { n: number };
+    const n = await one(ctx.db, 'SELECT COUNT(*) AS n FROM blobs') as { n: number };
     expect(n.n).toBe(1);
   });
 
@@ -1098,7 +1099,7 @@ describe('share links', () => {
     const a = await signup('a@x.com');
     const file = (await (await a.upload(a.rootId, 'e.txt', 'x')).json()).node;
     const { token, share } = await a.json('POST', `/api/nodes/${file.id}/shares`, { expiresAt: Date.now() + 60_000 });
-    ctx.db.prepare('UPDATE share_links SET expires_at = ? WHERE id = ?').run(Date.now() - 1, share.id);
+    await run(ctx.db, 'UPDATE share_links SET expires_at = ? WHERE id = ?', Date.now() - 1, share.id);
     expect((await app.request(`/api/s/${token}`)).status).toBe(404);
   });
 });

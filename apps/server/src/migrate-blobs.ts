@@ -7,15 +7,16 @@
  *
  * Safe to re-run (objects that already exist are skipped). Local files are NOT deleted.
  */
-import { defaultConfig, LocalBlobStore, openDb } from '@fs/core';
+import { all, defaultConfig, LocalBlobStore, migrate, openDb } from '@fs/core';
 import { s3BlobStoreFromEnv } from '@fs/storage-s3';
 
 const config = defaultConfig({ dataDir: process.env.FS_DATA_DIR ?? './data' });
-const db = openDb(config.dbPath);
+const db = await openDb(process.env.FS_DATABASE_URL ?? config.dbPath);
+await migrate(db);
 const local = new LocalBlobStore(config.dataDir);
 const s3 = s3BlobStoreFromEnv(process.env, config.dataDir);
 
-const rows = db.prepare('SELECT hash, size FROM blobs ORDER BY created_at').all() as Array<{ hash: string; size: number }>;
+const rows = await all<{ hash: string; size: number }>(db, 'SELECT hash, size FROM blobs ORDER BY created_at');
 let copied = 0;
 let skipped = 0;
 const failed: string[] = [];

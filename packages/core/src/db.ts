@@ -1,30 +1,293 @@
 import { DatabaseSync } from 'node:sqlite';
+import { Mutex } from './mutex';
 
-export type DB = DatabaseSync;
-type Param = string | number | bigint | null;
+export type Param = string | number | bigint | null;
 
-export function one<T>(db: DB, sql: string, ...p: Param[]): T | undefined {
-  return db.prepare(sql).get(...p) as T | undefined;
-}
-export function all<T>(db: DB, sql: string, ...p: Param[]): T[] {
-  return db.prepare(sql).all(...p) as T[];
-}
-export function run(db: DB, sql: string, ...p: Param[]) {
-  return db.prepare(sql).run(...p);
+export interface QueryResult<T> {
+  rows: T[];
+  /** Rows changed by INSERT / UPDATE / DELETE (0 for SELECT). */
+  changes: number;
 }
 
-/** Run `fn` inside a single immediate transaction (no nesting). */
-export function tx<T>(db: DB, fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
+/**
+ * The only way the rest of the code touches the database. SQL is written once, in SQLite's dialect with `?` / `?1`
+ * placeholders; the PostgreSQL implementation translates it (see `toPostgres`). Everything is asynchronous.
+ */
+export interface Db {
+  readonly dialect: 'sqlite' | 'postgres';
+  query<T = Record<string, unknown>>(sql: string, params?: Param[]): Promise<QueryResult<T>>;
+  /** Run several statements without parameters (DDL scripts). */
+  exec(sql: string): Promise<void>;
+  /**
+   * Run `fn` in a transaction. `tx` is a Db whose statements all belong to it, so use `tx` (or the shadowed `ctx` of
+   * `inTx`) inside the callback, never the outer handle. Writers are serialised across connections AND processes.
+   */
+  transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T>;
+  /** Mutual exclusion by name, across processes where the database allows it (blob commit vs. garbage collection). */
+  withLock<T>(name: string, fn: () => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+/** Older name kept for the public exports. */
+export type DB = Db;
+
+export async function one<T>(db: Db, sql: string, ...p: Param[]): Promise<T | undefined> {
+  return (await db.query<T>(sql, p)).rows[0];
+}
+export async function all<T>(db: Db, sql: string, ...p: Param[]): Promise<T[]> {
+  return (await db.query<T>(sql, p)).rows;
+}
+export async function run(db: Db, sql: string, ...p: Param[]): Promise<{ changes: number }> {
+  return { changes: (await db.query(sql, p)).changes };
+}
+
+// ---------------------------------------------------------------- dialect translation
+
+/**
+ * SQLite dialect -> PostgreSQL. Only what this code base actually uses:
+ *  - `col COLLATE NOCASE`  ->  lower(col)  (ORDER BY and expression indexes)
+ *  - `?1 ?2` / `?` placeholders -> `$1 $2` (one style per statement)
+ */
+export function toPostgres(sql: string): string {
+  let out = sql.replace(/(\b[\w.]+)\s+COLLATE\s+NOCASE\b/gi, 'lower($1)');
+  if (/\?\d/.test(out)) out = out.replace(/\?(\d+)/g, '$$$1');
+  else {
+    let i = 0;
+    out = out.replace(/\?/g, () => `$${++i}`);
+  }
+  return out;
+}
+
+/** Schema DDL written for SQLite -> PostgreSQL. */
+export function toPostgresDdl(sql: string): string {
+  return toPostgres(
+    sql
+      .replace(/\bINTEGER\b/g, 'BIGINT') // SQLite integers are 64-bit; PostgreSQL's INTEGER is 32-bit
+      // users.email was UNIQUE COLLATE NOCASE; PostgreSQL gets a unique index on lower(email) instead
+      .replace(/email TEXT NOT NULL UNIQUE COLLATE NOCASE,/, 'email TEXT NOT NULL,'),
+  );
+}
+
+/** Extra statements PostgreSQL needs after migration N (1-based). */
+const PG_EXTRA: Record<number, string> = { 1: 'CREATE UNIQUE INDEX users_email_lower ON users (lower(email));' };
+
+export function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  return !!e && (e.code === '23505' || /UNIQUE constraint failed/.test(e.message ?? ''));
+}
+
+// ---------------------------------------------------------------- SQLite
+
+const returnsRows = (sql: string) => /^\s*(SELECT|WITH|PRAGMA|VALUES)\b/i.test(sql) || /\bRETURNING\b/i.test(sql);
+
+class SqliteDb implements Db {
+  readonly dialect = 'sqlite' as const;
+  /** One connection: a transaction must keep every other statement out until it ends. */
+  private readonly gate = new Mutex();
+  private readonly locks = new Map<string, Mutex>();
+  constructor(private readonly raw: DatabaseSync) {}
+
+  private exec1<T>(sql: string, params: Param[]): QueryResult<T> {
+    const stmt = this.raw.prepare(sql);
+    if (returnsRows(sql)) return { rows: stmt.all(...params) as T[], changes: 0 };
+    return { rows: [], changes: Number(stmt.run(...params).changes) };
+  }
+
+  query<T>(sql: string, params: Param[] = []): Promise<QueryResult<T>> {
+    return this.gate.run(async () => this.exec1<T>(sql, params));
+  }
+  exec(sql: string): Promise<void> {
+    return this.gate.run(async () => this.raw.exec(sql));
+  }
+  transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
+    return this.gate.run(async () => {
+      this.raw.exec('BEGIN IMMEDIATE');
+      const tx: Db = {
+        dialect: 'sqlite',
+        query: async (sql, params = []) => this.exec1(sql, params),
+        exec: async (sql) => this.raw.exec(sql),
+        transaction: (f) => f(tx), // already inside one: join it
+        withLock: (_n, f) => f(),
+        close: async () => {},
+      };
+      try {
+        const result = await fn(tx);
+        this.raw.exec('COMMIT');
+        return result;
+      } catch (err) {
+        this.raw.exec('ROLLBACK');
+        throw err;
+      }
+    });
+  }
+  withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    let m = this.locks.get(name);
+    if (!m) this.locks.set(name, (m = new Mutex()));
+    return m.run(fn);
+  }
+  async close(): Promise<void> {
+    this.raw.close();
   }
 }
+
+// ---------------------------------------------------------------- PostgreSQL (pg Pool, or PGlite for tests)
+
+/** What we need from `pg.Pool` / `pg.PoolClient` (and from a PGlite wrapper), so both can be used. */
+export interface PgConn {
+  query(text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number | null }>;
+}
+export interface PgPool extends PgConn {
+  connect(): Promise<PgConn & { release(): void }>;
+  end(): Promise<void>;
+}
+
+/** `FS_DB_DEBUG=1`: print the statement behind a failed PostgreSQL query. */
+function debugFailure(sql: string, params: Param[], err: unknown): void {
+  if (process.env.FS_DB_DEBUG) console.error('[db] FAILED:', sql.replace(/\s+/g, ' ').trim(), JSON.stringify(params), '\n[db]  ->', (err as Error).message);
+}
+
+/** Fixed keys for the advisory locks: the single-writer lock, and one per named critical section. */
+const WRITER_LOCK = 7_243_001;
+const lockKey = (name: string) => {
+  let h = 5381;
+  for (const ch of name) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+  return 7_243_100 + (h % 100_000);
+};
+
+class PostgresDb implements Db {
+  readonly dialect = 'postgres' as const;
+  constructor(private readonly pool: PgPool) {}
+
+  private static async q<T>(c: PgConn, sql: string, params: Param[]): Promise<QueryResult<T>> {
+    try {
+      const r = await c.query(toPostgres(sql), params as unknown[]);
+      return { rows: r.rows as T[], changes: r.rowCount ?? 0 };
+    } catch (err) {
+      debugFailure(sql, params, err);
+      throw err;
+    }
+  }
+  private handle(c: PgConn): Db {
+    const tx: Db = {
+      dialect: 'postgres',
+      query: (sql, params = []) => PostgresDb.q(c, sql, params),
+      exec: async (sql) => void (await c.query(sql)),
+      transaction: (f) => f(tx),
+      withLock: (_n, f) => f(),
+      close: async () => {},
+    };
+    return tx;
+  }
+  query<T>(sql: string, params: Param[] = []): Promise<QueryResult<T>> {
+    return PostgresDb.q<T>(this.pool, sql, params);
+  }
+  async exec(sql: string): Promise<void> {
+    await this.pool.query(sql);
+  }
+  async transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query('BEGIN');
+      // Same guarantee SQLite's BEGIN IMMEDIATE gives: one writer at a time, even across several app processes.
+      await c.query('SELECT pg_advisory_xact_lock($1)', [WRITER_LOCK]);
+      const result = await fn(this.handle(c));
+      await c.query('COMMIT');
+      return result;
+    } catch (err) {
+      await c.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      c.release();
+    }
+  }
+  async withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    const key = lockKey(name);
+    try {
+      await c.query('SELECT pg_advisory_lock($1)', [key]);
+      return await fn();
+    } finally {
+      await c.query('SELECT pg_advisory_unlock($1)', [key]).catch(() => {});
+      c.release();
+    }
+  }
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+}
+
+/** Wrap any pg-compatible pool (the real one, or a stand-in in tests). */
+export function postgresFromPool(pool: PgPool): Db {
+  return new PostgresDb(pool);
+}
+
+/** Open a PostgreSQL database by URL (`postgres://user:pass@host/db`). */
+async function openPostgres(url: string): Promise<Db> {
+  const pg = (await import('pg')).default;
+  // BIGINT and NUMERIC (COUNT, SUM, our millisecond timestamps) arrive as strings by default; every value here fits a double.
+  pg.types.setTypeParser(20, (v: string) => Number(v));
+  pg.types.setTypeParser(1700, (v: string) => Number(v));
+  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  // An idle connection dropped by the server must not crash the process; the pool replaces it.
+  pool.on('error', (err: Error) => console.error('[db] idle PostgreSQL connection error:', err.message));
+  return new PostgresDb(pool as unknown as PgPool);
+}
+
+/**
+ * An in-process PostgreSQL (PGlite, real Postgres compiled to WebAssembly): used by the tests so the Postgres code path
+ * runs without a server. `dataDir` undefined = in memory.
+ */
+export async function openPglite(dataDir?: string): Promise<Db> {
+  const { PGlite, types } = await import('@electric-sql/pglite');
+  const lite = await PGlite.create({
+    dataDir,
+    parsers: { [types.INT8]: (v: string) => Number(v), [types.NUMERIC]: (v: string) => Number(v) },
+  });
+  const gate = new Mutex(); // PGlite has a single connection
+  const locks = new Map<string, Mutex>();
+  const q = async <T>(sql: string, params: Param[]): Promise<QueryResult<T>> => {
+    try {
+      const r = await lite.query(toPostgres(sql), params as unknown[]);
+      return { rows: r.rows as T[], changes: r.affectedRows ?? 0 };
+    } catch (err) {
+      debugFailure(sql, params, err);
+      throw err;
+    }
+  };
+  const db: Db = {
+    dialect: 'postgres',
+    query: (sql, params = []) => gate.run(() => q(sql, params)),
+    exec: (sql) => gate.run(async () => void (await lite.exec(sql))),
+    transaction: (fn) =>
+      gate.run(async () => {
+        await lite.exec('BEGIN');
+        const tx: Db = {
+          dialect: 'postgres',
+          query: (sql, params = []) => q(sql, params),
+          exec: async (sql) => void (await lite.exec(sql)),
+          transaction: (f) => f(tx),
+          withLock: (_n, f) => f(),
+          close: async () => {},
+        };
+        try {
+          const result = await fn(tx);
+          await lite.exec('COMMIT');
+          return result;
+        } catch (err) {
+          await lite.exec('ROLLBACK').catch(() => {});
+          throw err;
+        }
+      }),
+    withLock: (name, fn) => {
+      let m = locks.get(name);
+      if (!m) locks.set(name, (m = new Mutex()));
+      return m.run(fn);
+    },
+    close: () => lite.close(),
+  };
+  return db;
+}
+
+// ---------------------------------------------------------------- migrations
 
 const MIGRATIONS: string[] = [
   /* 1 */ `
@@ -196,26 +459,41 @@ const MIGRATIONS: string[] = [
   CREATE INDEX group_groups_child ON group_groups(child_group_id);
   ALTER TABLE groups ADD COLUMN quota_bytes INTEGER;
   `,
+  /* 9: a portable tie-breaker for audit entries made in the same millisecond (was SQLite's rowid) */ `
+  ALTER TABLE admin_audit ADD COLUMN ord INTEGER;
+  `,
 ];
 
-export function openDb(path: string): DB {
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  const current = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-  for (let v = current; v < MIGRATIONS.length; v++) {
-    db.exec('BEGIN');
-    try {
-      db.exec(MIGRATIONS[v]!);
-      db.exec(`PRAGMA user_version = ${v + 1}`);
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
+
+/** Apply any schema migrations this database has not seen yet. */
+export async function migrate(db: Db): Promise<void> {
+  if (db.dialect === 'sqlite') {
+    const current = Number((await one<{ user_version: number }>(db, 'PRAGMA user_version'))!.user_version);
+    for (let v = current; v < MIGRATIONS.length; v++) {
+      await db.transaction(async (tx) => {
+        await tx.exec(MIGRATIONS[v]!);
+        await tx.exec(`PRAGMA user_version = ${v + 1}`);
+      });
     }
+    return;
   }
-  return db;
+  await db.exec('CREATE TABLE IF NOT EXISTS schema_version (version BIGINT NOT NULL)');
+  const row = await one<{ v: number }>(db, 'SELECT COALESCE(MAX(version), 0) AS v FROM schema_version');
+  for (let v = Number(row?.v ?? 0); v < MIGRATIONS.length; v++) {
+    await db.transaction(async (tx) => {
+      await tx.exec(toPostgresDdl(MIGRATIONS[v]!) + (PG_EXTRA[v + 1] ?? ''));
+      await tx.query('INSERT INTO schema_version(version) VALUES (?)', [v + 1]);
+    });
+  }
 }
 
-export function isUniqueViolation(err: unknown): boolean {
-  return err instanceof Error && /UNIQUE constraint failed/.test(err.message);
+/**
+ * Open the database named by `target`: a `postgres://` URL, or otherwise a SQLite file path.
+ * Does not migrate: call `migrate(db)`.
+ */
+export async function openDb(target: string): Promise<Db> {
+  if (/^postgres(ql)?:\/\//i.test(target)) return openPostgres(target);
+  const raw = new DatabaseSync(target);
+  raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  return new SqliteDb(raw);
 }

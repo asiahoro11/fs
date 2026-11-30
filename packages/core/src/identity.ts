@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Ctx } from './context';
-import { isUniqueViolation, one, run, tx } from './db';
+import { inTx, type Ctx } from './context';
+import { isUniqueViolation, one, run } from './db';
 import { AppError } from './errors';
 import { hashPassword, randomToken, sha256 } from './security';
 import { insertUser, toUser } from './auth';
@@ -30,13 +30,13 @@ export interface ExternalLogin {
 }
 
 /** Create a session for a user, returning the bearer token (only its hash is stored). */
-export function startSession(ctx: Ctx, userId: string, ttlMs = ctx.config.sessionTtlMs): { token: string; user: User } {
-  const row = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', userId);
+export async function startSession(ctx: Ctx, userId: string, ttlMs = ctx.config.sessionTtlMs): Promise<{ token: string; user: User }> {
+  const row = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', userId);
   if (!row) throw new AppError(401, 'unauthorized');
   const token = randomToken();
   const now = Date.now();
-  run(ctx.db, 'INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES (?,?,?,?)', sha256(token), userId, now, now + ttlMs);
-  return { token, user: toUser(ctx, row) };
+  await run(ctx.db, 'INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES (?,?,?,?)', sha256(token), userId, now, now + ttlMs);
+  return { token, user: await toUser(ctx, row) };
 }
 
 /**
@@ -53,7 +53,7 @@ export async function loginExternal(ctx: Ctx, input: ExternalLogin): Promise<{ t
   const name = (input.name.trim() || email.split('@')[0]!).slice(0, 100);
   if (!input.subject || input.subject.length > 512) throw new AppError(403, 'invalid_identity');
 
-  const known = one<{ user_id: string }>(
+  const known = await one<{ user_id: string }>(
     ctx.db,
     'SELECT user_id FROM identities WHERE provider = ? AND subject = ?',
     input.provider,
@@ -63,7 +63,7 @@ export async function loginExternal(ctx: Ctx, input: ExternalLogin): Promise<{ t
   const now = Date.now();
 
   if (!userId) {
-    const existing = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE email = ?', email);
+    const existing = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE email = ?', email);
     if (existing) {
       if (!input.policy.linkByEmail || !input.emailVerified) {
         throw new AppError(409, 'account_exists', 'A local account with this email already exists and is not linked to this sign-in');
@@ -75,14 +75,14 @@ export async function loginExternal(ctx: Ctx, input: ExternalLogin): Promise<{ t
       const passwordHash = await hashPassword(randomToken(32)); // unusable: nobody knows it
       userId = randomUUID();
       try {
-        tx(ctx.db, () => insertUser(ctx, { id: userId!, email, name, passwordHash, isAdmin: false, now }));
+        await inTx(ctx, async (ctx) => insertUser(ctx, { id: userId!, email, name, passwordHash, isAdmin: false, now }));
       } catch (err) {
         if (isUniqueViolation(err)) throw new AppError(409, 'account_exists', 'Account already exists');
         throw err;
       }
       ctx.events.emit('user.registered', { userId });
     }
-    run(
+    await run(
       ctx.db,
       `INSERT INTO identities(provider,subject,user_id,created_at,last_login_at) VALUES (?,?,?,?,?)
        ON CONFLICT(provider,subject) DO NOTHING`,
@@ -93,15 +93,15 @@ export async function loginExternal(ctx: Ctx, input: ExternalLogin): Promise<{ t
       now,
     );
   } else {
-    run(ctx.db, 'UPDATE identities SET last_login_at = ? WHERE provider = ? AND subject = ?', now, input.provider, input.subject);
+    await run(ctx.db, 'UPDATE identities SET last_login_at = ? WHERE provider = ? AND subject = ?', now, input.provider, input.subject);
   }
 
-  if (one<{ d: number | null }>(ctx.db, 'SELECT disabled_at AS d FROM users WHERE id = ?', userId)?.d != null) {
+  if ((await one<{ d: number | null }>(ctx.db, 'SELECT disabled_at AS d FROM users WHERE id = ?', userId))?.d != null) {
     throw new AppError(403, 'account_disabled', 'This account has been disabled');
   }
 
   // Keep the display name in sync with the directory; the email is the login key elsewhere, so leave it alone.
-  run(ctx.db, 'UPDATE users SET name = ? WHERE id = ?', name, userId);
-  if (input.isAdmin !== undefined) run(ctx.db, 'UPDATE users SET is_admin = ? WHERE id = ?', input.isAdmin ? 1 : 0, userId);
+  await run(ctx.db, 'UPDATE users SET name = ? WHERE id = ?', name, userId);
+  if (input.isAdmin !== undefined) await run(ctx.db, 'UPDATE users SET is_admin = ? WHERE id = ?', input.isAdmin ? 1 : 0, userId);
   return startSession(ctx, userId, input.sessionTtlMs);
 }

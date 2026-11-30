@@ -1,13 +1,14 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { openDb, type DB } from './db';
-import { Mutex } from './mutex';
+import { migrate, openDb, type Db } from './db';
 import { createLimiters, defaultRateLimits, type RateLimits } from './ratelimit';
 import { LocalBlobStore, type BlobStore } from './storage';
 
 export interface Config {
   dataDir: string;
   dbPath: string;
+  /** `postgres://…` to use PostgreSQL instead of the SQLite file at `dbPath`. */
+  databaseUrl?: string;
   maxUploadBytes: number;
   allowRegistration: boolean;
   sessionTtlMs: number;
@@ -84,10 +85,10 @@ export interface AuthProviderInfo {
 
 export interface Ctx {
   config: Config;
-  db: DB;
+  db: Db;
   blobs: BlobStore;
-  /** Serialises blob commit + DB reference vs. garbage collection. */
-  mutex: Mutex;
+  /** Serialises blob commit + DB reference vs. garbage collection (across processes when the database allows it). */
+  mutex: { run<T>(fn: () => Promise<T>): Promise<T> };
   events: Events;
   limits: ReturnType<typeof createLimiters>;
   authProviders: AuthProviderInfo[];
@@ -97,17 +98,28 @@ export interface Ctx {
   stats: { startedAt: number; requests: number; clientErrors: number; serverErrors: number };
 }
 
-export function createContext(config: Config, overrides: { blobs?: BlobStore } = {}): Ctx {
+export async function createContext(config: Config, overrides: { blobs?: BlobStore; db?: Db } = {}): Promise<Ctx> {
   mkdirSync(config.dataDir, { recursive: true });
+  const db = overrides.db ?? (await openDb(config.databaseUrl ?? config.dbPath));
+  await migrate(db);
   return {
     config,
-    db: openDb(config.dbPath),
+    db,
     blobs: overrides.blobs ?? new LocalBlobStore(config.dataDir),
-    mutex: new Mutex(),
+    mutex: { run: (fn) => db.withLock('blobs', fn) },
     events: new Events(),
     limits: createLimiters(config.rateLimits),
     authProviders: [],
     features: {},
     stats: { startedAt: Date.now(), requests: 0, clientErrors: 0, serverErrors: 0 },
   };
+}
+
+/**
+ * Run `fn` in a database transaction. The callback receives a copy of the context whose `db` IS the transaction, and it is
+ * meant to be named `ctx` so it shadows the outer one: everything inside (including calls that pass `ctx` on) then takes
+ * part in the transaction without further changes.
+ */
+export function inTx<T>(ctx: Ctx, fn: (ctx: Ctx) => Promise<T>): Promise<T> {
+  return ctx.db.transaction((db) => fn({ ...ctx, db }));
 }

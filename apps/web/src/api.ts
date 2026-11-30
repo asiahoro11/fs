@@ -65,7 +65,7 @@ export interface HostStatus {
   memory: { total: number; used: number; free: number };
   disk: { path: string; total: number; free: number } | null;
   process: { pid: number; node: string; uptimeSec: number; rss: number; heapUsed: number; heapTotal: number; eventLoopLagMs: { p50: number; p99: number; max: number } };
-  storage: { databaseBytes: number; blobBytes: number; blobCount: number; stagingBytes: number };
+  storage: { databaseEngine: 'sqlite' | 'postgres'; databaseBytes: number; blobBytes: number; blobCount: number; stagingBytes: number };
   activity: { activeSessions: number; openUploads: number; requests: number; clientErrors: number; serverErrors: number; sinceSec: number };
   checks: Array<{ id: 'database' | 'dataDir' | 'blobStore'; ok: boolean; ms: number | null; detail?: string }>;
   warnings: string[];

@@ -64,7 +64,7 @@ export function ssoPlugin(cfg: SsoConfig): Plugin {
           exchangeFailures.record(ip);
           throw new AppError(401, 'login_expired', 'This sign-in link has expired');
         }
-        const user = auth.authenticate(ctx, entry.token);
+        const user = await auth.authenticate(ctx, entry.token);
         if (!user) throw new AppError(401, 'login_expired', 'This sign-in link has expired');
         return c.json({ token: entry.token, user });
       });
