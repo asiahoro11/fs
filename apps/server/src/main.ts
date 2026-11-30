@@ -1,0 +1,62 @@
+import { existsSync } from 'node:fs';
+import type { Server } from 'node:http';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { createApp, createContext, defaultConfig, disabledRateLimits, files, uploads } from '@fs/core';
+
+const config = defaultConfig({
+  dataDir: process.env.FS_DATA_DIR ?? './data',
+  maxUploadBytes: Number(process.env.FS_MAX_UPLOAD_BYTES ?? 5 * 1024 ** 3),
+  allowRegistration: process.env.FS_ALLOW_REGISTRATION !== 'false',
+  defaultQuotaBytes: Math.round(Number(process.env.FS_DEFAULT_QUOTA_GB ?? 0) * 1024 ** 3),
+  trustProxy: process.env.FS_TRUST_PROXY === 'true',
+  ...(process.env.FS_RATE_LIMIT === 'false' ? { rateLimits: disabledRateLimits() } : {}),
+  versionKeepLast: Number(process.env.FS_VERSION_KEEP_LAST ?? 0),
+  versionKeepMs: Number(process.env.FS_VERSION_KEEP_DAYS ?? 0) * 24 * 3600 * 1000,
+});
+
+// Blob storage backend: FS_STORAGE=local (default) | s3 (see README for FS_S3_* variables).
+const storage = process.env.FS_STORAGE ?? 'local';
+if (storage !== 'local' && storage !== 's3') throw new Error(`Unknown FS_STORAGE "${storage}" (use "local" or "s3")`);
+const blobs = storage === 's3' ? (await import('@fs/storage-s3')).s3BlobStoreFromEnv(process.env, config.dataDir) : undefined;
+console.log(`blob storage: ${storage}${storage === 's3' ? ` (bucket ${process.env.FS_S3_BUCKET})` : ''}`);
+
+const ctx = createContext(config, { blobs });
+const app = createApp(ctx);
+
+// Discard abandoned resumable uploads (on start, then hourly).
+const sweep = () => uploads.sweepUploads(ctx).catch((err) => console.error('upload sweep failed', err));
+void sweep();
+setInterval(sweep, 3600 * 1000).unref();
+
+// Version retention: new versions prune their own file; this also applies a tightened policy to old history.
+if (config.versionKeepLast > 0 || config.versionKeepMs > 0) {
+  const prune = () =>
+    files
+      .gcBlobs(ctx)
+      .then(() => files.pruneAllVersions(ctx))
+      .catch((err) => console.error('version prune failed', err));
+  void prune();
+  setInterval(prune, 6 * 3600 * 1000).unref();
+}
+
+// Serve the built web UI (apps/web/dist) from the same process, with SPA fallback.
+const webDir = resolve(process.env.FS_WEB_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '../../web/dist'));
+if (existsSync(join(webDir, 'index.html'))) {
+  const rel = relative(process.cwd(), webDir) || '.'; // serveStatic roots are relative to cwd
+  app.use('*', async (c, next) => (c.req.path.startsWith('/api/') ? c.notFound() : next()));
+  app.use('*', serveStatic({ root: rel }));
+  app.get('*', serveStatic({ root: rel, path: 'index.html' }));
+  console.log(`serving web UI from ${webDir}`);
+} else {
+  console.log('web UI not built (run `npm run build`); API only');
+}
+
+const port = Number(process.env.PORT ?? 3000);
+const server = serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? '127.0.0.1' }, (info) => {
+  console.log(`fs listening on http://${info.address}:${info.port} (data: ${config.dataDir})`);
+});
+// Large uploads can legitimately take longer than Node's default 5 minute request timeout.
+(server as Server).requestTimeout = 0;

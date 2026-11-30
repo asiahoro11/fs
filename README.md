@@ -1,0 +1,116 @@
+# fs — self-hosted file storage with version history
+
+Upload / download, folders, per-user permissions, public share links, **full version history and rollback**.
+TypeScript, SQLite (built-in `node:sqlite`, no native modules), pluggable blob storage. Licensed AGPL-3.0.
+
+```bash
+npm install
+npm run build               # build the web UI (apps/web/dist)
+npm start                   # API + UI on http://127.0.0.1:3000 , data in ./data
+npm test                    # backend + storage tests (S3 tested against an in-process fake)
+npm run typecheck           # backend + web
+```
+
+Developing the UI with hot reload: run `npm run dev` (API on :3000) and, in another terminal, `npm run dev -w @fs/web` (Vite, proxies `/api`).
+
+| env | default | |
+|---|---|---|
+| `FS_DATA_DIR` | `./data` | DB + blobs |
+| `PORT` / `HOST` | `3000` / `127.0.0.1` | |
+| `FS_MAX_UPLOAD_BYTES` | 5 GiB | per file |
+| `FS_ALLOW_REGISTRATION` | `true` | the first account is always allowed and becomes admin |
+| `FS_DEFAULT_QUOTA_GB` | `0` | storage quota per account (0 = unlimited); admins can override per user |
+| `FS_TRUST_PROXY` | `false` | set `true` only behind a reverse proxy that **overwrites** `X-Forwarded-For`; rate limits then key on its last entry |
+| `FS_RATE_LIMIT` | `true` | `false` turns all rate limits off |
+| `FS_WEB_DIR` | `apps/web/dist` | built web UI served by the API process |
+
+## Storage backends
+
+`FS_STORAGE=local` (default) keeps blobs under `FS_DATA_DIR/blobs`. `FS_STORAGE=s3` stores them in any S3-compatible bucket
+(AWS S3, MinIO, Cloudflare R2, Backblaze B2…); the database always stays local (SQLite).
+
+| env | |
+|---|---|
+| `FS_S3_BUCKET` | **required** |
+| `FS_S3_REGION` | default `us-east-1` |
+| `FS_S3_ENDPOINT` | for non-AWS services, e.g. `http://localhost:9000` (turns on path-style addressing) |
+| `FS_S3_FORCE_PATH_STYLE` | `true` / `false` override |
+| `FS_S3_PREFIX` | key prefix, e.g. `prod/` |
+| `FS_S3_SSE` | `AES256` or `aws:kms` |
+| `FS_S3_PART_SIZE_MB` | multipart part size, default 16, minimum 5 |
+
+Credentials are **not** app config: they come from the standard AWS chain (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`,
+`~/.aws`, or an IAM role). Give the identity `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:ListBucket` (HEAD needs it
+to distinguish "missing" from "forbidden") on the bucket/prefix.
+
+Notes: uploads are first received in `FS_DATA_DIR/tmp` (the SHA-256 is the object key, so it must be known first), so
+keep free disk space for your largest concurrent uploads. Downloads stream from S3 through the server. Objects are never
+overwritten: same content, same key.
+
+**Switching an existing install from local to S3:** stop the server, run
+`FS_S3_BUCKET=… npm run migrate-blobs -w @fs/server` (idempotent, verifies each hash, does not delete local files), then start with `FS_STORAGE=s3`.
+
+## Large files and folders
+
+Files over 8 MB are uploaded in 8 MB chunks with the tus protocol, so any tus client (Uppy, tus-js-client, mobile SDKs) works too:
+
+- **Dropped connection:** the web UI retries with backoff, first asking the server for its offset. Bytes that reached the server before the drop are kept.
+- **Pause / resume:** the upload panel has a pause button for large (resumable) uploads. Pausing stops the current chunk, keeps what the server already has, and frees the upload slot; resuming asks the server for its offset and continues from there. Small files (single request) can only be cancelled.
+- **Page reload / closed tab:** re-select the same file and it continues where it stopped (the upload URL is remembered per folder + name + size + modified time).
+- **After the last byte** the server hashes and stores the file in the background (this can take minutes for multi-GB files, or while uploading to S3). The final `PATCH` returns immediately; clients poll `HEAD` (`Upload-Status: processing | done | error`, `Upload-Node-Id`). Uploads whose bytes all arrived survive a server restart.
+- Unfinished uploads expire after 24 h of inactivity (`uploadTtlMs`), max 100 open per user (`maxOpenUploads`). Staging data lives in `FS_DATA_DIR/uploads`.
+- **Folder upload:** drag folders into the window or use "Upload folder". The folder tree is recreated (including empty folders), `.DS_Store`/`Thumbs.db` are skipped, and existing folders are merged into. Uploading a file that already exists adds a new version.
+
+## How it works
+
+- **Content-addressed storage.** Bytes are stored once under their SHA-256; identical files and identical versions are deduplicated.
+- **Versions.** Every upload to an existing name appends a version. Re-uploading identical content is a no-op.
+- **Rollback is non-destructive.** `POST /nodes/:id/rollback {version: 3}` appends a *new* version pointing at v3's content, so history is never rewritten and a rollback can itself be rolled back.
+- **Permissions.** Each user owns a drive. Folders/files can be granted to other users as `viewer` or `editor`; grants inherit down the tree. Only the drive owner manages grants and share links. No-access and nonexistent are both `404`.
+- **Share links.** Random token (only its hash is stored), optional password and expiry, revocable. A folder link only reaches its own descendants.
+- **Retention (optional).** `FS_VERSION_KEEP_LAST=N` keeps each file's newest N versions, `FS_VERSION_KEEP_DAYS=D` keeps versions younger than D days (a version survives if any enabled rule keeps it; the current version always survives; both default to 0 = keep everything). Pruning runs on each upload and every 6 h; admins can apply a tightened policy at once with `POST /api/admin/prune-versions`. Version numbers are never reused, so history may have gaps. Blob data is reclaimed by GC.
+- **Quotas.** A drive owner is charged for every distinct blob referenced by any version of their files, including old versions and trash until purged; identical content counts once. Uploads (and tus uploads, up front using the declared length) that would exceed it fail with `507 quota_exceeded`. Files others upload into your shared folders count against *your* quota. `GET /api/me` returns `storage: {used, quota}`; admins: `GET /api/admin/users`, `PUT /api/admin/users/:id/quota {quotaBytes}` (`0` = unlimited, `null` = instance default). Pair with version retention to keep usage bounded.
+- **Rate limits** (in memory, per process; `429` + `Retry-After`). Per client IP: 30 failed logins / 15 min (plus 10 per email), 20 registrations / h, 20 wrong share-link passwords / 15 min (and 100 per link), 100 invalid bearer tokens / 15 min. Without `FS_TRUST_PROXY` the socket address is used, so behind a proxy everyone shares one bucket. Multi-node deployments need a shared store (swap `ctx.limits` from a plugin).
+- **Online editing.** Text-like files (txt, md, json, csv, source code, … up to 1 MiB, valid UTF-8) open in a built-in editor (the *Edit* button; viewers get it read-only). *Save* (Ctrl/Cmd+S) appends a version via `PUT /api/nodes/:id/content?baseVersion=N`; if someone saved in between you get `409 version_conflict` and nothing is overwritten (reload, or overwrite — the other version stays in history). Unsaved changes are guarded on in-app navigation and reload. For Word/Excel/PowerPoint see [docs/ONLYOFFICE.md](docs/ONLYOFFICE.md): a deployment guide with caveats; the integration itself is not built.
+- **Moving.** Select items and use *Move*, or drag rows (or the whole selection) onto a folder row or a breadcrumb. Drag-and-drop is mouse-only; the checkbox + *Move* dialog is the keyboard path.
+- **Trash.** Delete = trash (hides the whole subtree). Purge deletes metadata; `gcBlobs` reclaims unreferenced blob files (admin: `POST /api/admin/gc`).
+
+## API (all JSON, `Authorization: Bearer <token>` unless noted)
+
+| | |
+|---|---|
+| `POST /api/auth/register` `login` `logout`, `GET /api/me` | accounts (register/login are public) |
+| `GET /api/nodes/:id`, `/children`, `/path` | browse (`rootId` comes from `/api/me`) |
+| `POST /api/nodes/:id/folders {name}` | create folder |
+| `PUT /api/nodes/:id/files?name=…&comment=…` | upload (raw body, streamed) into folder `:id` |
+| `POST /api/uploads` `HEAD/PATCH/DELETE /api/uploads/:id` | **resumable upload**, [tus 1.0](https://tus.io/protocols/resumable-upload) (`creation`, `termination`, `expiration`). Metadata: `filename`, `parent` (folder id), `filetype`, `comment` |
+| `POST /api/nodes/:id/folders/ensure {path: [...]}` | `mkdir -p`: create nested folders, reusing existing ones (used by folder upload) |
+| `PUT /api/nodes/:id/content?baseVersion=N` | save edited content as a new version (raw body); `409 version_conflict` if the file moved on |
+| `GET /api/nodes/:id/content[?version=N]` | download (needs the Authorization header); supports single `Range: bytes=…` (206/416) and `If-Range`, also on share and download links |
+| `POST /api/nodes/:id/download-link[?version=N]` | 60 s link `/api/dl/:token` for native browser downloads |
+| `GET /api/nodes/:id/versions`, `POST …/rollback {version}` | history / rollback |
+| `PATCH /api/nodes/:id {name?, parentId?}` | rename / move |
+| `DELETE /api/nodes/:id`, `POST …/restore`, `DELETE …/purge`, `GET /api/trash` | trash |
+| `GET/PUT /api/nodes/:id/permissions`, `DELETE …/permissions/:userId` | grants |
+| `GET/POST /api/nodes/:id/shares`, `DELETE /api/shares/:id` | share links |
+| `GET /api/s/:token[/nodes/:id/children\|content]` | **public** share access (`X-Share-Password` header) |
+| `GET /api/shared-with-me` | items granted to me |
+
+## Extending (how the closed edition is built)
+
+`@fs/core` exposes `createContext`, `createApp(ctx, plugins)`, a typed event bus (`ctx.events`) and a `BlobStore` interface.
+A private repo depends on `@fs/core`, registers `Plugin`s (extra routes, SSO, audit log, quotas, search…) and swaps in other
+`BlobStore`s (local and S3 ship in this repo) — without modifying core.
+
+## Not done yet
+
+Groups, Postgres adapter, OnlyOffice integration (see docs/ONLYOFFICE.md; the built-in text editor exists).
+
+## Testing against a real bucket
+
+The S3 contract tests also run against a real endpoint when you opt in (objects are created under a throwaway prefix and removed):
+
+```bash
+FS_TEST_S3_BUCKET=my-bucket [FS_TEST_S3_ENDPOINT=http://localhost:9000] [FS_TEST_S3_REGION=…] \
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… npm test
+```

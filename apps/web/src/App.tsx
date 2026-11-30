@@ -1,0 +1,137 @@
+import { useEffect, useState } from 'react';
+import { api, hasToken, setToken, setUnauthorizedHandler, type Storage, type User } from './api';
+import { EditorView } from './EditorView';
+import { FolderView, SharedView, TrashView } from './Files';
+import { useT } from './i18n';
+import { Login } from './Login';
+import { PublicShare } from './PublicShare';
+import { formatSize } from './format';
+import { navigate, parse, usePath } from './router';
+import { UploadProvider } from './uploads';
+import { Icon, LangSwitch, type IconName } from './ui';
+
+export function App() {
+  const path = usePath();
+  const route = parse(path);
+  const [user, setUser] = useState<User | null>(null);
+  const [checking, setChecking] = useState(hasToken());
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setToken(null);
+      setUser(null);
+    });
+    if (!hasToken()) return;
+    api
+      .me()
+      .then((r) => setUser(r.user))
+      .catch(() => setToken(null))
+      .finally(() => setChecking(false));
+  }, []);
+
+  if (route.page === 'public') return <PublicShare token={route.token} />;
+  if (checking) return null;
+  if (!user) return <Login onLogin={setUser} />;
+
+  return (
+    <UploadProvider>
+      <Shell
+        user={user}
+        onLogout={async () => {
+          await api.logout().catch(() => {});
+          setToken(null);
+          setUser(null);
+          navigate('/');
+        }}
+      >
+        {route.page === 'folder' && <FolderView user={user} folderId={route.id} />}
+        {route.page === 'shared' && <SharedView />}
+        {route.page === 'trash' && <TrashView />}
+        {route.page === 'edit' && <EditorView key={route.id} id={route.id} />}
+      </Shell>
+    </UploadProvider>
+  );
+}
+
+function StorageMeter() {
+  const { t } = useT();
+  const path = usePath();
+  const [s, setS] = useState<Storage | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      api
+        .me()
+        .then((r) => live && setS(r.storage))
+        .catch(() => {});
+    void load();
+    const timer = setInterval(load, 20_000); // picks up finished uploads / deletions
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [path]);
+  if (!s) return null;
+  const pct = s.quota > 0 ? Math.min(100, Math.round((s.used / s.quota) * 100)) : 0;
+  return (
+    <div className="storage-meter">
+      {s.quota > 0 && (
+        <progress value={pct} max={100} className={pct >= 90 ? 'full' : undefined} aria-label={t('storageUsed', { used: formatSize(s.used) })} />
+      )}
+      <small>
+        {s.quota > 0
+          ? t('storageOf', { used: formatSize(s.used), quota: formatSize(s.quota) })
+          : t('storageUsed', { used: formatSize(s.used) })}
+      </small>
+    </div>
+  );
+}
+
+function Shell({ user, onLogout, children }: { user: User; onLogout: () => void; children: React.ReactNode }) {
+  const { t } = useT();
+  const path = usePath();
+  const route = parse(path);
+  const items: Array<{ to: string; label: string; icon: IconName; active: boolean }> = [
+    { to: '/', label: t('myFiles'), icon: 'folder', active: route.page === 'folder' },
+    { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared' },
+    { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash' },
+  ];
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <Icon name="folder" size={22} /> {t('appName')}
+        </div>
+        <nav aria-label="Main">
+          {items.map((i) => (
+            <a
+              key={i.to}
+              href={i.to}
+              aria-current={i.active ? 'page' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(i.to);
+              }}
+            >
+              <Icon name={i.icon} /> <span>{i.label}</span>
+            </a>
+          ))}
+        </nav>
+        <StorageMeter />
+        <div className="sidebar-foot">
+          <LangSwitch />
+          <div className="me">
+            <div className="who">
+              <strong>{user.name}</strong>
+              <small>{user.email}</small>
+            </div>
+            <button type="button" className="icon-btn" aria-label={t('signOut')} title={t('signOut')} onClick={onLogout}>
+              <Icon name="logout" />
+            </button>
+          </div>
+        </div>
+      </aside>
+      <main className="content">{children}</main>
+    </div>
+  );
+}

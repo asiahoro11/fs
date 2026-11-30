@@ -1,0 +1,95 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { openDb, type DB } from './db';
+import { Mutex } from './mutex';
+import { createLimiters, defaultRateLimits, type RateLimits } from './ratelimit';
+import { LocalBlobStore, type BlobStore } from './storage';
+
+export interface Config {
+  dataDir: string;
+  dbPath: string;
+  maxUploadBytes: number;
+  allowRegistration: boolean;
+  sessionTtlMs: number;
+  /** Unfinished resumable uploads are discarded after this much inactivity. */
+  uploadTtlMs: number;
+  /** Max simultaneously open resumable uploads per user. */
+  maxOpenUploads: number;
+  /** Keep at least the newest N versions of each file. 0 = no limit. */
+  versionKeepLast: number;
+  /** Keep versions younger than this (ms). 0 = no limit. A version is kept if ANY enabled rule keeps it. */
+  versionKeepMs: number;
+  /** Trust the X-Forwarded-For header (set only behind a reverse proxy that overwrites it). */
+  /** Storage quota per drive owner in bytes; 0 = unlimited. Overridable per user. */
+  defaultQuotaBytes: number;
+  trustProxy: boolean;
+  rateLimits: RateLimits;
+}
+
+export function defaultConfig(over: Partial<Config> & { dataDir: string }): Config {
+  return {
+    dbPath: join(over.dataDir, 'fs.db'),
+    maxUploadBytes: 5 * 1024 ** 3,
+    allowRegistration: true,
+    sessionTtlMs: 30 * 24 * 3600 * 1000,
+    uploadTtlMs: 24 * 3600 * 1000,
+    maxOpenUploads: 100,
+    versionKeepLast: 0,
+    versionKeepMs: 0,
+    defaultQuotaBytes: 0,
+    trustProxy: false,
+    rateLimits: defaultRateLimits(),
+    ...over,
+  };
+}
+
+export type EventMap = {
+  'user.registered': { userId: string };
+  'file.uploaded': { userId: string; nodeId: string; versionNo: number };
+  'file.rolledBack': { userId: string; nodeId: string; fromVersion: number; versionNo: number };
+  'node.trashed': { userId: string; nodeId: string };
+  'node.restored': { userId: string; nodeId: string };
+  'node.purged': { userId: string; nodeId: string };
+  'share.created': { userId: string; nodeId: string; shareId: string };
+};
+
+/** Tiny typed event bus so plugins (audit log, search index...) can observe the core. */
+export class Events {
+  private handlers = new Map<string, Array<(payload: never) => void | Promise<void>>>();
+
+  on<K extends keyof EventMap>(name: K, fn: (payload: EventMap[K]) => void | Promise<void>): void {
+    const list = this.handlers.get(name) ?? [];
+    list.push(fn as (payload: never) => void);
+    this.handlers.set(name, list);
+  }
+
+  emit<K extends keyof EventMap>(name: K, payload: EventMap[K]): void {
+    for (const fn of this.handlers.get(name) ?? []) {
+      Promise.resolve()
+        .then(() => (fn as (p: EventMap[K]) => void | Promise<void>)(payload))
+        .catch((err) => console.error(`[event ${name}] handler failed`, err));
+    }
+  }
+}
+
+export interface Ctx {
+  config: Config;
+  db: DB;
+  blobs: BlobStore;
+  /** Serialises blob commit + DB reference vs. garbage collection. */
+  mutex: Mutex;
+  events: Events;
+  limits: ReturnType<typeof createLimiters>;
+}
+
+export function createContext(config: Config, overrides: { blobs?: BlobStore } = {}): Ctx {
+  mkdirSync(config.dataDir, { recursive: true });
+  return {
+    config,
+    db: openDb(config.dbPath),
+    blobs: overrides.blobs ?? new LocalBlobStore(config.dataDir),
+    mutex: new Mutex(),
+    events: new Events(),
+    limits: createLimiters(config.rateLimits),
+  };
+}

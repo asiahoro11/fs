@@ -1,0 +1,489 @@
+import type { PauseControl } from './pause';
+
+export type Role = 'viewer' | 'editor' | 'owner';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  rootId: string;
+}
+/** quota 0 = unlimited */
+export interface Storage {
+  used: number;
+  quota: number;
+}
+export interface NodeDto {
+  id: string;
+  parentId: string | null;
+  name: string;
+  type: 'file' | 'folder';
+  size: number | null;
+  mime: string | null;
+  version: number | null;
+  createdAt: number;
+  updatedAt: number;
+  role: Role | null;
+}
+export interface VersionDto {
+  version: number;
+  size: number;
+  mime: string;
+  hash: string;
+  createdByName: string;
+  createdAt: number;
+  comment: string | null;
+  restoredFrom: number | null;
+  current: boolean;
+}
+export interface GrantDto {
+  userId: string;
+  email: string;
+  name: string;
+  role: 'viewer' | 'editor';
+}
+export interface ShareDto {
+  id: string;
+  nodeId: string;
+  hasPassword: boolean;
+  expiresAt: number | null;
+  createdAt: number;
+  revoked: boolean;
+}
+export interface Crumb {
+  id: string;
+  name: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const TOKEN_KEY = 'fs.token';
+let token: string | null = null;
+try {
+  token = localStorage.getItem(TOKEN_KEY);
+} catch {
+  /* storage unavailable: session lasts until reload */
+}
+let onUnauthorized: () => void = () => {};
+
+export const hasToken = () => token !== null;
+export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
+export function setToken(t: string | null): void {
+  token = t;
+  try {
+    if (t) localStorage.setItem(TOKEN_KEY, t);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function toError(res: Response): Promise<ApiError> {
+  try {
+    const j = (await res.json()) as { error?: { code: string; message: string } };
+    return new ApiError(res.status, j.error?.code ?? 'error', j.error?.message ?? res.statusText);
+  } catch {
+    return new ApiError(res.status, 'error', res.statusText);
+  }
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  opts: { auth?: boolean; headers?: Record<string, string> } = {},
+): Promise<T> {
+  const auth = opts.auth ?? true;
+  const headers: Record<string, string> = { ...opts.headers };
+  if (auth && token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  if (!res.ok) {
+    const err = await toError(res);
+    if (res.status === 401 && auth && err.code === 'unauthorized') onUnauthorized();
+    throw err;
+  }
+  return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+}
+
+const enc = encodeURIComponent;
+
+export const api = {
+  register: (email: string, name: string, password: string) =>
+    request<{ user: User }>('POST', '/api/auth/register', { email, name, password }, { auth: false }),
+  login: (email: string, password: string) =>
+    request<{ token: string; user: User }>('POST', '/api/auth/login', { email, password }, { auth: false }),
+  logout: () => request<void>('POST', '/api/auth/logout'),
+  me: () => request<{ user: User; storage: Storage }>('GET', '/api/me'),
+
+  node: (id: string) => request<{ node: NodeDto }>('GET', `/api/nodes/${id}`),
+  ensureFolder: (parentId: string, path: string[]) =>
+    request<{ node: NodeDto }>('POST', `/api/nodes/${parentId}/folders/ensure`, { path }),
+  children: (id: string) => request<{ node: NodeDto; children: NodeDto[] }>('GET', `/api/nodes/${id}/children`),
+  path: (id: string) => request<{ path: Crumb[] }>('GET', `/api/nodes/${id}/path`),
+  sharedWithMe: () => request<{ items: NodeDto[] }>('GET', '/api/shared-with-me'),
+  trash: () => request<{ items: NodeDto[] }>('GET', '/api/trash'),
+
+  createFolder: (parentId: string, name: string) =>
+    request<{ node: NodeDto }>('POST', `/api/nodes/${parentId}/folders`, { name }),
+  rename: (id: string, name: string) => request<{ node: NodeDto }>('PATCH', `/api/nodes/${id}`, { name }),
+  move: (id: string, parentId: string) => request<{ node: NodeDto }>('PATCH', `/api/nodes/${id}`, { parentId }),
+  /** Raw bytes of the current version (the editor decodes them itself, strictly). */
+  readBytes: async (id: string): Promise<ArrayBuffer> => {
+    const res = await fetch(`/api/nodes/${id}/content`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) {
+      if (res.status === 401) onUnauthorized();
+      throw await toError(res);
+    }
+    return res.arrayBuffer();
+  },
+  /** Save over the file; 409 `version_conflict` if it is no longer at `baseVersion`. */
+  saveContent: async (id: string, baseVersion: number, text: string): Promise<{ node: NodeDto; unchanged: boolean }> => {
+    const res = await fetch(`/api/nodes/${id}/content?baseVersion=${baseVersion}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/octet-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: new TextEncoder().encode(text),
+    });
+    if (!res.ok) {
+      if (res.status === 401) onUnauthorized();
+      throw await toError(res);
+    }
+    return res.json();
+  },
+  moveToTrash: (id: string) => request<void>('DELETE', `/api/nodes/${id}`),
+  restore: (id: string) => request<{ node: NodeDto }>('POST', `/api/nodes/${id}/restore`),
+  purge: (id: string) => request<void>('DELETE', `/api/nodes/${id}/purge`),
+
+  versions: (id: string) => request<{ versions: VersionDto[] }>('GET', `/api/nodes/${id}/versions`),
+  rollback: (id: string, version: number) =>
+    request<{ node: NodeDto }>('POST', `/api/nodes/${id}/rollback`, { version }),
+  downloadLink: (id: string, version?: number) =>
+    request<{ url: string }>('POST', `/api/nodes/${id}/download-link${version ? `?version=${version}` : ''}`),
+
+  grants: (id: string) => request<{ grants: GrantDto[] }>('GET', `/api/nodes/${id}/permissions`),
+  grant: (id: string, email: string, role: 'viewer' | 'editor') =>
+    request<{ grant: GrantDto }>('PUT', `/api/nodes/${id}/permissions`, { email, role }),
+  revokeGrant: (id: string, userId: string) => request<void>('DELETE', `/api/nodes/${id}/permissions/${userId}`),
+
+  shares: (id: string) => request<{ shares: ShareDto[] }>('GET', `/api/nodes/${id}/shares`),
+  createShare: (id: string, opts: { password?: string; expiresAt?: number }) =>
+    request<{ share: ShareDto; token: string }>('POST', `/api/nodes/${id}/shares`, opts),
+  revokeShare: (shareId: string) => request<void>('DELETE', `/api/shares/${shareId}`),
+
+  // public share access
+  publicInfo: (t: string, pw?: string) =>
+    request<{ node: NodeDto; children?: NodeDto[] }>('GET', `/api/s/${enc(t)}`, undefined, {
+      auth: false,
+      headers: pw ? { 'x-share-password': pw } : {},
+    }),
+  publicChildren: (t: string, id: string, pw?: string) =>
+    request<{ children: NodeDto[] }>('GET', `/api/s/${enc(t)}/nodes/${id}/children`, undefined, {
+      auth: false,
+      headers: pw ? { 'x-share-password': pw } : {},
+    }),
+};
+
+/** Start a native browser download (streamed, with the browser's own progress UI). */
+export function startDownload(url: string): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.rel = 'noopener';
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+export async function downloadNode(id: string, version?: number): Promise<void> {
+  const { url } = await api.downloadLink(id, version);
+  startDownload(url);
+}
+
+/** Public download. Password-protected links need a header, so they are fetched as a blob. */
+export async function downloadPublic(t: string, node: NodeDto, pw?: string): Promise<void> {
+  const url = `/api/s/${enc(t)}/nodes/${node.id}/content`;
+  if (!pw) return startDownload(url);
+  const res = await fetch(url, { headers: { 'x-share-password': pw } });
+  if (!res.ok) throw await toError(res);
+  const href = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = node.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 30_000);
+}
+
+/** Upload with progress (fetch cannot report upload progress). */
+export function uploadFile(
+  folderId: string,
+  file: File,
+  onProgress: (loaded: number, total: number) => void,
+  signal?: AbortSignal,
+): Promise<{ node: NodeDto; unchanged: boolean }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', `/api/nodes/${folderId}/files?name=${enc(file.name)}`);
+    if (token) xhr.setRequestHeader('authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('content-type', file.type || 'application/octet-stream');
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded, e.total);
+    xhr.onload = () => {
+      let json: any = null;
+      try {
+        json = JSON.parse(xhr.responseText);
+      } catch {
+        /* non-JSON error body */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(json);
+      if (xhr.status === 401) onUnauthorized();
+      reject(new ApiError(xhr.status, json?.error?.code ?? 'error', json?.error?.message ?? xhr.statusText));
+    };
+    xhr.onerror = () => reject(new ApiError(0, 'network', 'Network error'));
+    xhr.onabort = () => reject(new ApiError(0, 'aborted', 'Cancelled'));
+    signal?.addEventListener('abort', () => xhr.abort());
+    xhr.send(file);
+  });
+}
+
+// ------------------------------------------------------------------ resumable uploads (tus 1.0)
+
+/** Files larger than this use resumable chunked upload; smaller ones a single PUT. */
+export const RESUMABLE_THRESHOLD = 8 * 1024 * 1024;
+const CHUNK_SIZE = 8 * 1024 * 1024;
+const MAX_RETRIES = 6;
+
+export type UploadPhase = 'uploading' | 'resumed' | 'retrying' | 'processing' | 'paused';
+
+const aborted = () => new ApiError(0, 'aborted', 'Cancelled');
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(aborted());
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => (clearTimeout(t), reject(aborted())), { once: true });
+  });
+}
+
+const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const tusAuth = (): Record<string, string> => ({ 'Tus-Resumable': '1.0.0', ...(token ? { authorization: `Bearer ${token}` } : {}) });
+
+// Remember in-flight uploads so re-selecting the same file after a reload resumes it.
+const store = {
+  get: (k: string) => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* ignore */
+    }
+  },
+  del: (k: string) => {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* ignore */
+    }
+  },
+};
+
+interface TusState {
+  offset: number;
+  status: 'uploading' | 'processing' | 'done' | 'error';
+  nodeId: string | null;
+  error: string | null;
+}
+
+/** Ask the server where an upload stands. `null` = it no longer exists (expired / deleted). */
+async function tusHead(url: string, signal?: AbortSignal): Promise<TusState | null> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method: 'HEAD', headers: tusAuth(), signal });
+  } catch (e) {
+    if (signal?.aborted) throw aborted();
+    throw new ApiError(0, 'network', 'Network error');
+  }
+  if (res.status === 404 || res.status === 410) return null;
+  if (res.status === 401) onUnauthorized();
+  if (!res.ok) throw new ApiError(res.status, 'error', res.statusText);
+  return {
+    offset: Number(res.headers.get('upload-offset') ?? 0),
+    status: (res.headers.get('upload-status') as TusState['status']) ?? 'uploading',
+    nodeId: res.headers.get('upload-node-id'),
+    error: res.headers.get('upload-error'),
+  };
+}
+
+function tusPatch(
+  url: string,
+  offset: number,
+  chunk: Blob,
+  onProgress: (loaded: number) => void,
+  signal?: AbortSignal,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PATCH', url);
+    for (const [k, v] of Object.entries(tusAuth())) xhr.setRequestHeader(k, v);
+    xhr.setRequestHeader('Upload-Offset', String(offset));
+    xhr.setRequestHeader('Content-Type', 'application/offset+octet-stream');
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded);
+    xhr.onload = () => {
+      if (xhr.status === 204) return resolve(Number(xhr.getResponseHeader('Upload-Offset')));
+      if (xhr.status === 401) onUnauthorized();
+      let code = 'error';
+      try {
+        code = JSON.parse(xhr.responseText)?.error?.code ?? code;
+      } catch {
+        /* not JSON */
+      }
+      reject(new ApiError(xhr.status, code, xhr.statusText));
+    };
+    xhr.onerror = () => reject(new ApiError(0, 'network', 'Network error'));
+    xhr.onabort = () => reject(aborted());
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(chunk);
+  });
+}
+
+/**
+ * Chunked, resumable upload. Survives dropped connections (automatic retry from the server's
+ * offset) and page reloads (re-select the same file to continue).
+ */
+export async function uploadResumable(
+  folderId: string,
+  file: File,
+  o: {
+    onProgress: (loaded: number, total: number) => void;
+    onPhase: (p: UploadPhase) => void;
+    signal?: AbortSignal;
+    pause?: PauseControl;
+  },
+): Promise<{ node: NodeDto; unchanged: boolean }> {
+  const fp = `fs.tus:${folderId}:${file.name}:${file.size}:${file.lastModified}`;
+  let url = store.get(fp);
+  let state: TusState | null = null;
+
+  if (url) {
+    state = await tusHead(url, o.signal).catch(() => null);
+    if (!state) {
+      store.del(fp);
+      url = null;
+    } else if (state.status === 'uploading' && state.offset > 0) {
+      o.onPhase('resumed');
+    }
+  }
+
+  if (!url) {
+    const res = await fetch('/api/uploads', {
+      method: 'POST',
+      signal: o.signal,
+      headers: {
+        ...tusAuth(),
+        'Upload-Length': String(file.size),
+        'Upload-Metadata': `filename ${b64(file.name)},parent ${b64(folderId)},filetype ${b64(file.type || 'application/octet-stream')}`,
+      },
+    }).catch(() => {
+      throw o.signal?.aborted ? aborted() : new ApiError(0, 'network', 'Network error');
+    });
+    if (!res.ok) {
+      if (res.status === 401) onUnauthorized();
+      throw await toError(res);
+    }
+    url = res.headers.get('location')!;
+    store.set(fp, url);
+    state = { offset: 0, status: 'uploading', nodeId: null, error: null };
+  }
+
+  try {
+    let attempts = 0;
+    while (state!.status === 'uploading' && state!.offset < file.size) {
+      if (o.signal?.aborted) throw aborted();
+      if (o.pause?.paused) {
+        // Bytes already received stay on the server; on resume continue from *its* offset.
+        o.onPhase('paused');
+        await o.pause.wait(o.signal, aborted);
+        const s = await tusHead(url, o.signal).catch(() => undefined);
+        if (s === null) throw new ApiError(404, 'not_found', 'Upload expired');
+        if (s) state = s;
+        o.onProgress(state!.offset, file.size);
+        o.onPhase('uploading');
+        continue;
+      }
+      const from = state!.offset;
+      // Pausing aborts only this chunk's request, never the upload itself.
+      const chunkCtl = new AbortController();
+      const stop = () => chunkCtl.abort();
+      o.signal?.addEventListener('abort', stop, { once: true });
+      const offPause = o.pause?.onPause(stop);
+      try {
+        const next = await tusPatch(
+          url,
+          from,
+          file.slice(from, Math.min(from + CHUNK_SIZE, file.size)),
+          (loaded) => o.onProgress(from + loaded, file.size),
+          chunkCtl.signal,
+        );
+        state = { ...state!, offset: next };
+        attempts = 0;
+        o.onProgress(next, file.size);
+        o.onPhase('uploading');
+      } catch (e) {
+        if (o.pause?.paused && !o.signal?.aborted && e instanceof ApiError && e.code === 'aborted') {
+          const s = await tusHead(url, o.signal).catch(() => undefined);
+          if (s) state = s;
+          continue; // top of the loop parks us until resume
+        }
+        const status = e instanceof ApiError ? e.status : 0;
+        const retryable = status === 0 || status === 409 || status === 429 || status >= 500;
+        if ((e instanceof ApiError && e.code === 'aborted') || !retryable || ++attempts > MAX_RETRIES) throw e;
+        o.onPhase('retrying');
+        await sleep(Math.min(1000 * 2 ** attempts, 15000), o.signal);
+        // The server may have kept part of the failed chunk: continue from *its* offset.
+        const s = await tusHead(url, o.signal).catch(() => undefined);
+        if (s === null) throw new ApiError(404, 'not_found', 'Upload expired');
+        if (s) state = s;
+      } finally {
+        o.signal?.removeEventListener('abort', stop);
+        offPause?.();
+      }
+    }
+
+    // All bytes are on the server; it now hashes / stores them in the background.
+    o.onPhase('processing');
+    o.onProgress(file.size, file.size);
+    for (;;) {
+      const s = await tusHead(url, o.signal);
+      if (!s) throw new ApiError(404, 'not_found', 'Upload expired');
+      if (s.status === 'error') throw new ApiError(422, s.error ?? 'error', 'Processing failed');
+      if (s.status === 'done' && s.nodeId) {
+        store.del(fp);
+        return { node: (await api.node(s.nodeId)).node, unchanged: false };
+      }
+      await sleep(600, o.signal);
+    }
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'aborted') {
+      // User cancelled: free the server-side staging data and forget it.
+      store.del(fp);
+      void fetch(url, { method: 'DELETE', headers: tusAuth() }).catch(() => {});
+    } else if (e instanceof ApiError && e.status !== 0) {
+      store.del(fp); // permanent failure: do not try to resume a dead upload next time
+    } // network failures keep the fingerprint so re-selecting the file resumes
+    throw e;
+  }
+}

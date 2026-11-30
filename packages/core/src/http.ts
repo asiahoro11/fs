@@ -1,0 +1,514 @@
+import { Readable } from 'node:stream';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { z, ZodError } from 'zod';
+import { authenticate, login, logout, register } from './auth';
+import type { Ctx } from './context';
+import { AppError } from './errors';
+import * as files from './files';
+import { randomToken } from './security';
+import * as quota from './quota';
+import * as sharing from './sharing';
+import type { ByteRange } from './storage';
+import * as uploads from './uploads';
+import type { User } from './types';
+
+export type Env = { Variables: { user: User; token: string } };
+
+/** Extension point: the closed-source edition is just core + plugins. */
+export interface Plugin {
+  name: string;
+  setup(ctx: Ctx, app: Hono<Env>): void;
+}
+
+const bearer = (c: Context): string | null => {
+  const h = c.req.header('authorization');
+  return h?.startsWith('Bearer ') ? h.slice(7).trim() || null : null;
+};
+
+async function body<S extends z.ZodType>(c: Context, schema: S): Promise<z.infer<S>> {
+  let json: unknown;
+  try {
+    json = await c.req.json();
+  } catch {
+    throw new AppError(400, 'invalid_json', 'Body must be valid JSON');
+  }
+  return schema.parse(json);
+}
+
+function contentDisposition(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\%]/g, '_');
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase())}`;
+}
+
+/** Parse a single-range `Range: bytes=…` header. null = ignore it (serve everything); 'unsatisfiable' = 416. */
+export function parseRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | null {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header?.trim() ?? '');
+  if (!m) return null; // absent, other unit, or multi-range: allowed to fall back to 200
+  const [, a, b] = m;
+  if (!a && !b) return null;
+  if (!a) {
+    const n = Number(b); // suffix: last n bytes
+    if (n === 0 || size === 0) return 'unsatisfiable';
+    return { start: Math.max(0, size - n), end: size - 1 };
+  }
+  const start = Number(a);
+  if (start >= size) return 'unsatisfiable';
+  const end = b ? Math.min(Number(b), size - 1) : size - 1;
+  if (end < start) return null; // syntactically invalid: ignore
+  return { start, end };
+}
+
+function fileResponse(
+  c: Context,
+  open: (range?: ByteRange) => Readable,
+  meta: { name: string; size: number; mime: string; hash: string },
+): Response {
+  const headers: Record<string, string> = {
+    'Content-Type': meta.mime,
+    'Accept-Ranges': 'bytes',
+    'Content-Disposition': contentDisposition(meta.name),
+    // Never let a browser render user content inline from our origin.
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    ETag: `"${meta.hash}"`,
+    'Cache-Control': 'private, no-store',
+  };
+  // If-Range: only honour the range when the validator still matches this exact content.
+  const ifRange = c.req.header('if-range');
+  const range = !ifRange || ifRange === headers.ETag ? parseRange(c.req.header('range'), meta.size) : null;
+  if (range === 'unsatisfiable') {
+    return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${meta.size}` } });
+  }
+  const body = (r?: ByteRange) => Readable.toWeb(open(r)) as ReadableStream;
+  if (!range) return new Response(body(), { headers: { ...headers, 'Content-Length': String(meta.size) } });
+  return new Response(body(range), {
+    status: 206,
+    headers: {
+      ...headers,
+      'Content-Length': String(range.end - range.start + 1),
+      'Content-Range': `bytes ${range.start}-${range.end}/${meta.size}`,
+    },
+  });
+}
+
+/**
+ * Client address for rate limiting. Behind a reverse proxy (`trustProxy`) this is the LAST
+ * X-Forwarded-For entry, i.e. the one our own proxy appended; earlier entries are client-controlled.
+ */
+function clientIp(ctx: Ctx, c: Context): string {
+  if (ctx.config.trustProxy) {
+    const xff = c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim();
+    if (xff) return xff;
+  }
+  const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+  return env?.incoming?.socket?.remoteAddress ?? 'unknown';
+}
+
+/**
+ * URL prefix the API is mounted under (so links we hand out stay valid when this app is mounted
+ * inside another one, e.g. at /files): everything before the first "/api/" of the request path.
+ */
+const mountPrefix = (c: Context): string => {
+  const i = c.req.path.indexOf('/api/');
+  return i > 0 ? c.req.path.slice(0, i) : '';
+};
+
+// ---- tus 1.0 (https://tus.io/protocols/resumable-upload) -------------------------------
+const TUS_VERSION = '1.0.0';
+const tusHeaders = (extra: Record<string, string> = {}): Record<string, string> => ({
+  'Tus-Resumable': TUS_VERSION,
+  'Cache-Control': 'no-store',
+  ...extra,
+});
+
+function parseTusMetadata(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of (header ?? '').split(',')) {
+    const [k, v] = pair.trim().split(/\s+/);
+    if (!k) continue;
+    try {
+      out[k] = v ? Buffer.from(v, 'base64').toString('utf8') : '';
+    } catch {
+      throw new AppError(400, 'invalid_metadata');
+    }
+  }
+  return out;
+}
+
+function uploadHeaders(u: uploads.UploadRow): Record<string, string> {
+  return tusHeaders({
+    'Upload-Offset': String(u.received),
+    'Upload-Length': String(u.length),
+    'Upload-Expires': new Date(u.expires_at).toUTCString(),
+    // Non-standard but handy: what happened after the last byte arrived.
+    'Upload-Status': u.status,
+    ...(u.result_node_id ? { 'Upload-Node-Id': u.result_node_id } : {}),
+    ...(u.error_code ? { 'Upload-Error': u.error_code } : {}),
+  });
+}
+
+const intHeader = (c: Context, name: string): number | undefined => {
+  const raw = c.req.header(name);
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) throw new AppError(400, 'invalid_header', `Invalid ${name}`);
+  return Number(raw);
+};
+
+const versionParam = (c: Context): number | undefined => {
+  const raw = c.req.query('version');
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) throw new AppError(400, 'invalid_version');
+  return n;
+};
+
+export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
+  const app = new Hono<Env>();
+
+  const requireTus: MiddlewareHandler = async (c, next) => {
+    if (c.req.method !== 'OPTIONS' && c.req.header('tus-resumable') !== TUS_VERSION) {
+      return c.body(null, 412, { 'Tus-Version': TUS_VERSION, 'Tus-Resumable': TUS_VERSION });
+    }
+    await next();
+  };
+
+  app.onError((err, c) => {
+    if (err instanceof AppError) {
+      return c.json({ error: { code: err.code, message: err.message } }, err.status as 400, {
+        ...(err.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {}),
+      });
+    }
+    if (err instanceof ZodError) {
+      return c.json({ error: { code: 'invalid_request', message: z.prettifyError(err) } }, 400);
+    }
+    console.error(err);
+    return c.json({ error: { code: 'internal', message: 'Internal error' } }, 500);
+  });
+
+  app.get('/healthz', (c) => c.json({ ok: true }));
+
+  // ------------------------------------------------ public: auth
+  app.post('/api/auth/register', async (c) => {
+    const input = await body(
+      c,
+      z.object({
+        email: z.string().max(254),
+        name: z.string().trim().min(1).max(100),
+        password: z.string().min(8).max(200),
+      }),
+    );
+    ctx.limits.registerIp.consume(clientIp(ctx, c));
+    const user = await register(ctx, input);
+    return c.json({ user }, 201);
+  });
+
+  app.post('/api/auth/login', async (c) => {
+    const { email, password } = await body(c, z.object({ email: z.string(), password: z.string() }));
+    const ip = clientIp(ctx, c);
+    ctx.limits.loginFailIp.assert(ip);
+    try {
+      return c.json(await login(ctx, email, password));
+    } catch (e) {
+      if (e instanceof AppError && e.status === 401) ctx.limits.loginFailIp.record(ip);
+      throw e;
+    }
+  });
+
+  // ------------------------------------------------ public: share links
+  /** Open a share link, throttling password guesses per client IP and per link. */
+  const openShareLimited = async (c: Context, token: string) => {
+    const ip = clientIp(ctx, c);
+    const link = `link:${token.slice(0, 16)}`;
+    ctx.limits.shareFailIp.assert(ip);
+    ctx.limits.shareFailLink.assert(link);
+    try {
+      return await sharing.openShare(ctx, token, c.req.header('x-share-password'));
+    } catch (e) {
+      if (e instanceof AppError && e.code === 'wrong_password') {
+        ctx.limits.shareFailIp.record(ip);
+        ctx.limits.shareFailLink.record(link);
+      }
+      throw e;
+    }
+  };
+
+  app.get('/api/s/:token', async (c) => {
+    const shared = await openShareLimited(c, c.req.param('token'));
+    const node = files.nodeDtoById(ctx, shared.id);
+    return c.json({
+      node,
+      children: shared.type === 'folder' ? files.childrenDtos(ctx, shared.id, () => null) : undefined,
+    });
+  });
+
+  app.get('/api/s/:token/nodes/:id/children', async (c) => {
+    const shared = await openShareLimited(c, c.req.param('token'));
+    const folder = sharing.resolveSharedDescendant(ctx, shared, c.req.param('id'));
+    if (folder.type !== 'folder') throw new AppError(400, 'not_a_folder');
+    return c.json({ children: files.childrenDtos(ctx, folder.id, () => null) });
+  });
+
+  app.get('/api/s/:token/nodes/:id/content', async (c) => {
+    const shared = await openShareLimited(c, c.req.param('token'));
+    const { node, version, open } = sharing.sharedFileForDownload(ctx, shared, c.req.param('id'));
+    return fileResponse(c, open, { name: node.name, size: version.size, mime: version.mime, hash: version.blob_hash });
+  });
+
+  app.options('/api/uploads', (c) =>
+    c.body(null, 204, {
+      'Tus-Version': TUS_VERSION,
+      'Tus-Extension': 'creation,termination,expiration',
+      'Tus-Max-Size': String(ctx.config.maxUploadBytes),
+      'Tus-Resumable': TUS_VERSION,
+    }),
+  );
+
+  // Short-lived download links let the browser stream a file natively (progress, no memory
+  // blow-up) without putting the long-lived session token in a URL.
+  const downloadLinks = new Map<string, { user: User; nodeId: string; version?: number; expires: number }>();
+  const DOWNLOAD_LINK_TTL_MS = 60_000;
+
+  app.get('/api/dl/:token', (c) => {
+    const link = downloadLinks.get(c.req.param('token'));
+    if (!link || link.expires <= Date.now()) throw new AppError(404, 'not_found', 'Link expired');
+    const { node, version, open } = files.openDownload(ctx, link.user, link.nodeId, link.version);
+    return fileResponse(c, open, { name: node.name, size: version.size, mime: version.mime, hash: version.blob_hash });
+  });
+
+  // ------------------------------------------------ authenticated
+  app.use('/api/*', async (c, next) => {
+    const token = bearer(c);
+    const ip = clientIp(ctx, c);
+    ctx.limits.authFailIp.assert(ip);
+    const user = token ? authenticate(ctx, token) : null;
+    if (!user || !token) {
+      ctx.limits.authFailIp.record(ip);
+      throw new AppError(401, 'unauthorized', 'Authentication required');
+    }
+    c.set('user', user);
+    c.set('token', token);
+    await next();
+  });
+
+  app.get('/api/me', (c) => c.json({ user: c.get('user'), storage: quota.storageInfo(ctx, c.get('user').id) }));
+  app.post('/api/auth/logout', (c) => {
+    logout(ctx, c.get('token'));
+    return c.body(null, 204);
+  });
+
+  app.get('/api/shared-with-me', (c) => c.json({ items: files.sharedWithMe(ctx, c.get('user')) }));
+  app.get('/api/trash', (c) => c.json({ items: files.listTrash(ctx, c.get('user')) }));
+
+  app.get('/api/nodes/:id', (c) => c.json({ node: files.getNode(ctx, c.get('user'), c.req.param('id')) }));
+  app.get('/api/nodes/:id/path', (c) => c.json({ path: files.getPath(ctx, c.get('user'), c.req.param('id')) }));
+  app.get('/api/nodes/:id/children', (c) => c.json(files.listChildren(ctx, c.get('user'), c.req.param('id'))));
+
+  app.post('/api/nodes/:id/folders', async (c) => {
+    const { name } = await body(c, z.object({ name: z.string() }));
+    return c.json({ node: files.createFolder(ctx, c.get('user'), c.req.param('id'), name) }, 201);
+  });
+
+  // Upload: PUT /api/nodes/<folderId>/files?name=<file name>[&comment=...]  (raw body = file content)
+  app.put('/api/nodes/:id/files', async (c) => {
+    const name = c.req.query('name');
+    if (!name) throw new AppError(400, 'invalid_request', 'Missing ?name=');
+    const len = Number(c.req.header('content-length') ?? 0);
+    if (len > ctx.config.maxUploadBytes) throw new AppError(413, 'too_large', 'File too large');
+    const raw = c.req.raw.body;
+    const stream = raw ? Readable.fromWeb(raw as never) : Readable.from([]);
+    const { node, unchanged } = await files.uploadFile(ctx, c.get('user'), c.req.param('id'), name, stream, {
+      mime: c.req.header('content-type'),
+      comment: c.req.query('comment'),
+    });
+    return c.json({ node, unchanged }, unchanged ? 200 : 201);
+  });
+
+  app.get('/api/nodes/:id/content', (c) => {
+    const { node, version, open } = files.openDownload(ctx, c.get('user'), c.req.param('id'), versionParam(c));
+    return fileResponse(c, open, { name: node.name, size: version.size, mime: version.mime, hash: version.blob_hash });
+  });
+
+  // Save from the online editor: the body is the new full content; ?baseVersion is the version the
+  // user started from. 409 version_conflict if the file moved on (nothing is overwritten).
+  app.put('/api/nodes/:id/content', async (c) => {
+    const user = c.get('user');
+    const baseVersion = Number(c.req.query('baseVersion'));
+    if (!Number.isInteger(baseVersion) || baseVersion < 1) throw new AppError(400, 'invalid_request', 'Missing ?baseVersion=');
+    const len = Number(c.req.header('content-length') ?? 0);
+    if (len > ctx.config.maxUploadBytes) throw new AppError(413, 'too_large', 'File too large');
+    const { node, version } = files.openDownload(ctx, user, c.req.param('id'));
+    if (node.parent_id === null) throw new AppError(400, 'not_a_file');
+    const raw = c.req.raw.body;
+    const stream = raw ? Readable.fromWeb(raw as never) : Readable.from([]);
+    const saved = await files.uploadFile(ctx, user, node.parent_id, node.name, stream, {
+      mime: version.mime, // editing never changes the type
+      comment: c.req.query('comment'),
+      expect: { nodeId: node.id, version: baseVersion },
+    });
+    return c.json(saved, saved.unchanged ? 200 : 201);
+  });
+
+  app.post('/api/nodes/:id/download-link', (c) => {
+    const user = c.get('user');
+    const nodeId = c.req.param('id');
+    const version = versionParam(c);
+    files.openDownload(ctx, user, nodeId, version); // authorise + validate only (nothing is opened yet)
+    const now = Date.now();
+    for (const [t, l] of downloadLinks) if (l.expires <= now) downloadLinks.delete(t);
+    const token = randomToken(18);
+    downloadLinks.set(token, { user, nodeId, version, expires: now + DOWNLOAD_LINK_TTL_MS });
+    return c.json({ url: `${mountPrefix(c)}/api/dl/${token}` });
+  });
+
+  app.get('/api/nodes/:id/versions', (c) =>
+    c.json({ versions: files.listVersions(ctx, c.get('user'), c.req.param('id')) }),
+  );
+
+  app.post('/api/nodes/:id/rollback', async (c) => {
+    const { version, comment } = await body(
+      c,
+      z.object({ version: z.number().int().min(1), comment: z.string().max(500).optional() }),
+    );
+    return c.json({ node: files.rollback(ctx, c.get('user'), c.req.param('id'), version, comment) });
+  });
+
+  app.patch('/api/nodes/:id', async (c) => {
+    const changes = await body(
+      c,
+      z
+        .object({ name: z.string().optional(), parentId: z.string().optional() })
+        .refine((v) => v.name !== undefined || v.parentId !== undefined, 'Nothing to change'),
+    );
+    return c.json({ node: files.moveNode(ctx, c.get('user'), c.req.param('id'), changes) });
+  });
+
+  app.delete('/api/nodes/:id', (c) => {
+    files.trashNode(ctx, c.get('user'), c.req.param('id'));
+    return c.body(null, 204);
+  });
+  app.post('/api/nodes/:id/restore', (c) => c.json({ node: files.restoreNode(ctx, c.get('user'), c.req.param('id')) }));
+  app.delete('/api/nodes/:id/purge', (c) => {
+    files.purgeNode(ctx, c.get('user'), c.req.param('id'));
+    return c.body(null, 204);
+  });
+
+  app.post('/api/nodes/:id/folders/ensure', async (c) => {
+    const { path } = await body(c, z.object({ path: z.array(z.string()).min(1).max(64) }));
+    return c.json({ node: files.ensureFolderPath(ctx, c.get('user'), c.req.param('id'), path) });
+  });
+
+  // ------------------------------------------------ resumable uploads (tus)
+  app.use('/api/uploads/*', requireTus);
+  app.use('/api/uploads', requireTus);
+
+  app.post('/api/uploads', async (c) => {
+    const length = intHeader(c, 'upload-length');
+    if (length === undefined) throw new AppError(400, 'invalid_header', 'Upload-Length is required');
+    const meta = parseTusMetadata(c.req.header('upload-metadata'));
+    if (!meta.filename || !meta.parent) throw new AppError(400, 'invalid_metadata', 'filename and parent metadata are required');
+    const u = await uploads.createUpload(ctx, c.get('user'), {
+      parentId: meta.parent,
+      name: meta.filename,
+      length,
+      mime: meta.filetype,
+      comment: meta.comment,
+    });
+    return c.body(null, 201, { ...uploadHeaders(u), Location: `${mountPrefix(c)}/api/uploads/${u.id}` });
+  });
+
+  // HEAD is answered by this handler too (headers only): tus clients use it to learn the offset.
+  app.get('/api/uploads/:id', (c) => {
+    const u = uploads.getOwnUpload(ctx, c.get('user'), c.req.param('id'));
+    return c.json(
+      {
+        status: u.status,
+        offset: u.received,
+        length: u.length,
+        nodeId: u.result_node_id,
+        error: u.error_code ? { code: u.error_code, message: u.error_message } : null,
+      },
+      200,
+      uploadHeaders(u),
+    );
+  });
+
+  app.patch('/api/uploads/:id', async (c) => {
+    if (c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/offset+octet-stream') {
+      throw new AppError(415, 'unsupported_media_type', 'Content-Type must be application/offset+octet-stream');
+    }
+    const offset = intHeader(c, 'upload-offset');
+    if (offset === undefined) throw new AppError(400, 'invalid_header', 'Upload-Offset is required');
+    const raw = c.req.raw.body;
+    const u = await uploads.appendChunk(
+      ctx,
+      c.get('user'),
+      c.req.param('id'),
+      offset,
+      raw ? Readable.fromWeb(raw as never) : Readable.from([]),
+      intHeader(c, 'content-length'),
+    );
+    return c.body(null, 204, uploadHeaders(u));
+  });
+
+  app.delete('/api/uploads/:id', async (c) => {
+    await uploads.terminateUpload(ctx, c.get('user'), c.req.param('id'));
+    return c.body(null, 204, tusHeaders());
+  });
+
+  // ------------------------------------------------ permissions
+  app.get('/api/nodes/:id/permissions', (c) =>
+    c.json({ grants: sharing.listGrants(ctx, c.get('user'), c.req.param('id')) }),
+  );
+  app.put('/api/nodes/:id/permissions', async (c) => {
+    const { email, role } = await body(c, z.object({ email: z.string(), role: z.enum(['viewer', 'editor']) }));
+    return c.json({ grant: sharing.grant(ctx, c.get('user'), c.req.param('id'), email, role) });
+  });
+  app.delete('/api/nodes/:id/permissions/:userId', (c) => {
+    sharing.revoke(ctx, c.get('user'), c.req.param('id'), c.req.param('userId'));
+    return c.body(null, 204);
+  });
+
+  // ------------------------------------------------ share links (management)
+  app.get('/api/nodes/:id/shares', (c) =>
+    c.json({ shares: sharing.listShares(ctx, c.get('user'), c.req.param('id')) }),
+  );
+  app.post('/api/nodes/:id/shares', async (c) => {
+    const opts = await body(
+      c,
+      z.object({ password: z.string().min(4).max(200).optional(), expiresAt: z.number().int().optional() }),
+    );
+    const { share, token } = await sharing.createShare(ctx, c.get('user'), c.req.param('id'), opts);
+    return c.json({ share, token }, 201);
+  });
+  app.delete('/api/shares/:id', (c) => {
+    sharing.revokeShare(ctx, c.get('user'), c.req.param('id'));
+    return c.body(null, 204);
+  });
+
+  // ------------------------------------------------ admin
+  app.post('/api/admin/gc', async (c) => {
+    if (!c.get('user').isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
+    return c.json({ removed: await files.gcBlobs(ctx) });
+  });
+  app.get('/api/admin/users', (c) => {
+    if (!c.get('user').isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
+    return c.json({ users: quota.listUsersWithUsage(ctx) });
+  });
+  // quotaBytes: number of bytes (0 = unlimited) or null to fall back to the instance default.
+  app.put('/api/admin/users/:id/quota', async (c) => {
+    if (!c.get('user').isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
+    const { quotaBytes } = await body(c, z.object({ quotaBytes: z.number().int().min(0).nullable() }));
+    quota.setUserQuota(ctx, c.req.param('id'), quotaBytes);
+    return c.json({ storage: quota.storageInfo(ctx, c.req.param('id')) });
+  });
+  // Apply the retention policy to existing history (it already runs on every new version), then GC.
+  app.post('/api/admin/prune-versions', async (c) => {
+    if (!c.get('user').isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
+    const versions = files.pruneAllVersions(ctx);
+    return c.json({ versions, blobs: await files.gcBlobs(ctx) });
+  });
+
+  uploads.resumePendingUploads(ctx);
+  for (const plugin of plugins) plugin.setup(ctx, app);
+  return app;
+}

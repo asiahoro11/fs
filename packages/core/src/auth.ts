@@ -1,0 +1,132 @@
+import { randomUUID } from 'node:crypto';
+import type { Ctx } from './context';
+import { isUniqueViolation, one, run, tx } from './db';
+import { AppError } from './errors';
+import { hashPassword, randomToken, sha256, verifyPassword } from './security';
+import type { User, UserRow } from './types';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Precomputed so that login timing does not reveal whether an email exists.
+let dummyHash: Promise<string> | undefined;
+
+// Naive in-memory brute-force guard: 10 failures / 15 min per email.
+const failures = new Map<string, { count: number; resetAt: number }>();
+const MAX_FAILURES = 10;
+const WINDOW_MS = 15 * 60 * 1000;
+
+function checkLoginRate(email: string): void {
+  const f = failures.get(email);
+  if (f && f.resetAt > Date.now() && f.count >= MAX_FAILURES) {
+    throw new AppError(429, 'too_many_attempts', 'Too many failed attempts, try again later');
+  }
+}
+function recordFailure(email: string): void {
+  const now = Date.now();
+  const f = failures.get(email);
+  if (!f || f.resetAt <= now) failures.set(email, { count: 1, resetAt: now + WINDOW_MS });
+  else f.count++;
+}
+
+export function toUser(ctx: Ctx, row: UserRow): User {
+  const root = one<{ id: string }>(
+    ctx.db,
+    'SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL',
+    row.id,
+  );
+  if (!root) throw new Error(`user ${row.id} has no root folder`);
+  return { id: row.id, email: row.email, name: row.name, isAdmin: !!row.is_admin, rootId: root.id };
+}
+
+export async function register(
+  ctx: Ctx,
+  input: { email: string; name: string; password: string },
+): Promise<User> {
+  const email = input.email.trim().toLowerCase();
+  if (!EMAIL_RE.test(email) || email.length > 254) throw new AppError(400, 'invalid_email');
+  if (input.password.length < 8) throw new AppError(400, 'weak_password', 'Password too short');
+
+  const count = one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users')!.n;
+  // The very first account bootstraps the instance even when registration is closed.
+  if (count > 0 && !ctx.config.allowRegistration) {
+    throw new AppError(403, 'registration_closed', 'Registration is disabled');
+  }
+  const passwordHash = await hashPassword(input.password);
+  const id = randomUUID();
+  const now = Date.now();
+  try {
+    tx(ctx.db, () => {
+      const first = one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users')!.n === 0;
+      run(
+        ctx.db,
+        'INSERT INTO users(id,email,name,password_hash,is_admin,created_at) VALUES (?,?,?,?,?,?)',
+        id,
+        email,
+        input.name.trim(),
+        passwordHash,
+        first ? 1 : 0,
+        now,
+      );
+      run(
+        ctx.db,
+        "INSERT INTO nodes(id,parent_id,name,type,owner_id,created_at,updated_at) VALUES (?,NULL,'','folder',?,?,?)",
+        randomUUID(),
+        id,
+        now,
+        now,
+      );
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new AppError(409, 'email_taken', 'Email already registered');
+    throw err;
+  }
+  ctx.events.emit('user.registered', { userId: id });
+  return toUser(ctx, one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id)!);
+}
+
+export async function login(
+  ctx: Ctx,
+  emailRaw: string,
+  password: string,
+): Promise<{ token: string; user: User }> {
+  const email = emailRaw.trim().toLowerCase();
+  checkLoginRate(email);
+  const row = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE email = ?', email);
+  dummyHash ??= hashPassword('dummy-password-for-timing');
+  const ok = await verifyPassword(password, row ? row.password_hash : await dummyHash);
+  if (!row || !ok) {
+    recordFailure(email);
+    throw new AppError(401, 'invalid_credentials', 'Invalid email or password');
+  }
+  failures.delete(email);
+  const token = randomToken();
+  const now = Date.now();
+  run(
+    ctx.db,
+    'INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES (?,?,?,?)',
+    sha256(token),
+    row.id,
+    now,
+    now + ctx.config.sessionTtlMs,
+  );
+  return { token, user: toUser(ctx, row) };
+}
+
+export function authenticate(ctx: Ctx, token: string): User | null {
+  const s = one<{ user_id: string; expires_at: number }>(
+    ctx.db,
+    'SELECT user_id, expires_at FROM sessions WHERE token_hash = ?',
+    sha256(token),
+  );
+  if (!s) return null;
+  if (s.expires_at <= Date.now()) {
+    run(ctx.db, 'DELETE FROM sessions WHERE token_hash = ?', sha256(token));
+    return null;
+  }
+  const row = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', s.user_id);
+  return row ? toUser(ctx, row) : null;
+}
+
+export function logout(ctx: Ctx, token: string): void {
+  run(ctx.db, 'DELETE FROM sessions WHERE token_hash = ?', sha256(token));
+}

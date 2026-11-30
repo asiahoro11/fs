@@ -1,0 +1,555 @@
+import { randomUUID } from 'node:crypto';
+import type { Readable } from 'node:stream';
+import { atLeast, effectiveRole, requireRole, type Role } from './acl';
+import type { Ctx } from './context';
+import { all, isUniqueViolation, one, run, tx } from './db';
+import { AppError, notFound } from './errors';
+import { assertBlobFits } from './quota';
+import type { ByteRange } from './storage';
+import type { NodeRow, User, VersionRow } from './types';
+
+// ---------------------------------------------------------------- DTOs
+
+export interface NodeDto {
+  id: string;
+  parentId: string | null;
+  name: string;
+  type: 'file' | 'folder';
+  size: number | null;
+  mime: string | null;
+  version: number | null;
+  createdAt: number;
+  updatedAt: number;
+  role: Role | null;
+}
+
+export interface VersionDto {
+  version: number;
+  size: number;
+  mime: string;
+  hash: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: number;
+  comment: string | null;
+  restoredFrom: number | null;
+  current: boolean;
+}
+
+type NodeJoinRow = NodeRow & { version_no: number | null; size: number | null; mime: string | null };
+
+const NODE_SELECT = `
+  SELECT n.*, v.version_no, v.size, v.mime
+  FROM nodes n LEFT JOIN versions v ON v.id = n.current_version_id`;
+
+function toDto(row: NodeJoinRow, role: Role | null): NodeDto {
+  return {
+    id: row.id,
+    parentId: row.parent_id,
+    name: row.name,
+    type: row.type,
+    size: row.size,
+    mime: row.mime,
+    version: row.version_no,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    role,
+  };
+}
+
+/** Node as a DTO with no ACL lookup (callers must have authorised already). */
+export function nodeDtoById(ctx: Ctx, id: string, role: Role | null = null): NodeDto {
+  const row = one<NodeJoinRow>(ctx.db, `${NODE_SELECT} WHERE n.id = ?`, id);
+  if (!row) throw notFound();
+  return toDto(row, role);
+}
+
+export function childrenDtos(ctx: Ctx, folderId: string, roleFor: (id: string) => Role | null): NodeDto[] {
+  return all<NodeJoinRow>(
+    ctx.db,
+    `${NODE_SELECT} WHERE n.parent_id = ? AND n.deleted_at IS NULL
+     ORDER BY n.type DESC, n.name COLLATE NOCASE`,
+    folderId,
+  ).map((r) => toDto(r, roleFor(r.id)));
+}
+
+function versionDto(v: VersionRow & { created_by_name: string }, currentId: string | null): VersionDto {
+  return {
+    version: v.version_no,
+    size: v.size,
+    mime: v.mime,
+    hash: v.blob_hash,
+    createdBy: v.created_by,
+    createdByName: v.created_by_name,
+    createdAt: v.created_at,
+    comment: v.comment,
+    restoredFrom: v.restored_from,
+    current: v.id === currentId,
+  };
+}
+
+// ---------------------------------------------------------------- validation
+
+export function validateName(raw: string): string {
+  const name = raw.normalize('NFC').trim();
+  if (
+    name.length === 0 ||
+    name.length > 255 ||
+    name === '.' ||
+    name === '..' ||
+    /[/\\\0]/.test(name) ||
+    // eslint-disable-next-line no-control-regex
+    /[\x00-\x1f\x7f]/.test(name)
+  ) {
+    throw new AppError(400, 'invalid_name', 'Invalid file or folder name');
+  }
+  return name;
+}
+
+function sanitizeMime(raw: string | undefined): string {
+  const base = (raw ?? '').split(';')[0]!.trim().toLowerCase();
+  return /^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*$/.test(base) && base.length <= 100
+    ? base
+    : 'application/octet-stream';
+}
+
+function conflict(err: unknown): never {
+  if (isUniqueViolation(err)) throw new AppError(409, 'name_conflict', 'An item with this name already exists');
+  throw err;
+}
+
+// ---------------------------------------------------------------- read
+
+export function getNode(ctx: Ctx, user: User, id: string): NodeDto {
+  requireRole(ctx, user.id, id, 'viewer');
+  return nodeDtoById(ctx, id, effectiveRole(ctx, user.id, id));
+}
+
+export function listChildren(ctx: Ctx, user: User, folderId: string): { node: NodeDto; children: NodeDto[] } {
+  const folder = requireRole(ctx, user.id, folderId, 'viewer');
+  if (folder.type !== 'folder') throw new AppError(400, 'not_a_folder');
+  return {
+    node: nodeDtoById(ctx, folderId, effectiveRole(ctx, user.id, folderId)),
+    children: childrenDtos(ctx, folderId, (id) => effectiveRole(ctx, user.id, id)),
+  };
+}
+
+/** Breadcrumb from the drive root down to `id` (only the part the user can see is the caller's concern). */
+export function getPath(ctx: Ctx, user: User, id: string): Array<{ id: string; name: string }> {
+  requireRole(ctx, user.id, id, 'viewer');
+  const path: Array<{ id: string; name: string }> = [];
+  let cur: string | null = id;
+  while (cur) {
+    const n: Pick<NodeRow, 'id' | 'name' | 'parent_id'> | undefined = one(
+      ctx.db,
+      'SELECT id, name, parent_id FROM nodes WHERE id = ?',
+      cur,
+    );
+    if (!n) break;
+    path.unshift({ id: n.id, name: n.parent_id === null ? '' : n.name });
+    cur = n.parent_id;
+  }
+  // Never reveal names of ancestors the user cannot access (e.g. above a shared folder).
+  while (path.length > 1 && effectiveRole(ctx, user.id, path[0]!.id) === null) path.shift();
+  return path;
+}
+
+export function sharedWithMe(ctx: Ctx, user: User): NodeDto[] {
+  return all<NodeJoinRow & { role: Role }>(
+    ctx.db,
+    `SELECT n.*, v.version_no, v.size, v.mime, p.role AS role
+     FROM permissions p
+     JOIN nodes n ON n.id = p.node_id
+     LEFT JOIN versions v ON v.id = n.current_version_id
+     WHERE p.user_id = ? AND n.deleted_at IS NULL
+     ORDER BY n.name COLLATE NOCASE`,
+    user.id,
+  )
+    .map((r) => toDto(r, effectiveRole(ctx, user.id, r.id)))
+    .filter((d) => d.role !== null);
+}
+
+// ---------------------------------------------------------------- write
+
+export function createFolder(ctx: Ctx, user: User, parentId: string, rawName: string): NodeDto {
+  const name = validateName(rawName);
+  const parent = requireRole(ctx, user.id, parentId, 'editor');
+  if (parent.type !== 'folder') throw new AppError(400, 'not_a_folder');
+  const id = randomUUID();
+  const now = Date.now();
+  try {
+    run(
+      ctx.db,
+      "INSERT INTO nodes(id,parent_id,name,type,owner_id,created_at,updated_at) VALUES (?,?,?,'folder',?,?,?)",
+      id,
+      parentId,
+      name,
+      parent.owner_id,
+      now,
+      now,
+    );
+  } catch (err) {
+    conflict(err);
+  }
+  return nodeDtoById(ctx, id, effectiveRole(ctx, user.id, id));
+}
+
+/**
+ * `mkdir -p`: make sure the nested folder path exists under `parentId`, reusing existing
+ * folders. Used by folder upload. Fails with 409 if a *file* occupies one of the names.
+ */
+export function ensureFolderPath(ctx: Ctx, user: User, parentId: string, segments: string[]): NodeDto {
+  if (segments.length === 0 || segments.length > 64) throw new AppError(400, 'invalid_path', 'Invalid folder path');
+  const names = segments.map(validateName);
+  const leafId = tx(ctx.db, () => {
+    let cur = requireRole(ctx, user.id, parentId, 'editor');
+    if (cur.type !== 'folder') throw new AppError(400, 'not_a_folder');
+    for (const name of names) {
+      const existing = one<NodeRow>(
+        ctx.db,
+        'SELECT * FROM nodes WHERE parent_id = ? AND name = ? AND deleted_at IS NULL',
+        cur.id,
+        name,
+      );
+      if (existing) {
+        if (existing.type !== 'folder') throw new AppError(409, 'name_conflict', `"${name}" exists and is a file`);
+        cur = existing;
+        continue;
+      }
+      const id = randomUUID();
+      const now = Date.now();
+      run(
+        ctx.db,
+        "INSERT INTO nodes(id,parent_id,name,type,owner_id,created_at,updated_at) VALUES (?,?,?,'folder',?,?,?)",
+        id,
+        cur.id,
+        name,
+        cur.owner_id,
+        now,
+        now,
+      );
+      cur = one<NodeRow>(ctx.db, 'SELECT * FROM nodes WHERE id = ?', id)!;
+    }
+    return cur.id;
+  });
+  return nodeDtoById(ctx, leafId, effectiveRole(ctx, user.id, leafId));
+}
+
+function addVersion(
+  ctx: Ctx,
+  node: NodeRow,
+  blob: { hash: string; size: number },
+  mime: string,
+  userId: string,
+  comment: string | null,
+  restoredFrom: number | null,
+): VersionRow {
+  const now = Date.now();
+  run(
+    ctx.db,
+    `INSERT INTO blobs(hash,size,created_at,orphaned_at) VALUES (?,?,?,NULL)
+     ON CONFLICT(hash) DO UPDATE SET orphaned_at = NULL`,
+    blob.hash,
+    blob.size,
+    now,
+  );
+  const last = one<{ n: number }>(ctx.db, 'SELECT COALESCE(MAX(version_no),0) AS n FROM versions WHERE node_id = ?', node.id)!;
+  const id = randomUUID();
+  run(
+    ctx.db,
+    `INSERT INTO versions(id,node_id,version_no,blob_hash,size,mime,created_by,created_at,comment,restored_from)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    id,
+    node.id,
+    last.n + 1,
+    blob.hash,
+    blob.size,
+    mime,
+    userId,
+    now,
+    comment,
+    restoredFrom,
+  );
+  run(ctx.db, 'UPDATE nodes SET current_version_id = ?, updated_at = ? WHERE id = ?', id, now, node.id);
+  pruneNodeVersions(ctx, node.id, now);
+  return one<VersionRow>(ctx.db, 'SELECT * FROM versions WHERE id = ?', id)!;
+}
+
+// ---------------------------------------------------------------- version retention
+
+/**
+ * Apply the retention policy to one file. The current version is never deleted; otherwise a version
+ * survives if it is among the newest `versionKeepLast` or younger than `versionKeepMs` (rules that
+ * are 0 are disabled; with both disabled nothing is pruned). Version numbers are not renumbered.
+ * Blob data is reclaimed later by `gcBlobs`. Returns the number of versions deleted.
+ */
+export function pruneNodeVersions(ctx: Ctx, nodeId: string, now = Date.now()): number {
+  const { versionKeepLast: last, versionKeepMs: ms } = ctx.config;
+  if (last <= 0 && ms <= 0) return 0;
+  const cutoff = ms > 0 ? now - ms : Number.MAX_SAFE_INTEGER; // rule off => "too old" for everything
+  return run(
+    ctx.db,
+    `DELETE FROM versions
+     WHERE node_id = ?1
+       AND id IS NOT (SELECT current_version_id FROM nodes WHERE id = ?1)
+       AND created_at < ?2
+       AND id NOT IN (SELECT id FROM versions WHERE node_id = ?1 ORDER BY version_no DESC LIMIT ?3)`,
+    nodeId,
+    cutoff,
+    Math.max(last, 0),
+  ).changes as number;
+}
+
+/** Apply the retention policy to every file (e.g. after tightening it). Returns versions deleted. */
+export function pruneAllVersions(ctx: Ctx): number {
+  if (ctx.config.versionKeepLast <= 0 && ctx.config.versionKeepMs <= 0) return 0;
+  const ids = all<{ node_id: string }>(ctx.db, 'SELECT DISTINCT node_id FROM versions');
+  let n = 0;
+  for (const { node_id } of ids) n += tx(ctx.db, () => pruneNodeVersions(ctx, node_id));
+  return n;
+}
+
+export async function uploadFile(
+  ctx: Ctx,
+  user: User,
+  parentId: string,
+  rawName: string,
+  body: Readable,
+  opts: {
+    mime?: string;
+    comment?: string;
+    /**
+     * Save over one specific existing file (the online editor): fails with 409 `version_conflict`
+     * unless that file still sits at this name and its current version is `version`. Authorised by
+     * the caller's grant on the file itself, which may have been shared on its own.
+     */
+    expect?: { nodeId: string; version: number };
+  } = {},
+): Promise<{ node: NodeDto; unchanged: boolean }> {
+  const name = validateName(rawName);
+  const authz = (): NodeRow => requireRole(ctx, user.id, opts.expect ? opts.expect.nodeId : parentId, 'editor');
+  const target = authz();
+  if (opts.expect ? target.type !== 'file' : target.type !== 'folder') {
+    throw new AppError(400, opts.expect ? 'not_a_file' : 'not_a_folder');
+  }
+  const mime = sanitizeMime(opts.mime);
+  const comment = opts.comment?.slice(0, 500) ?? null;
+
+  const staged = await ctx.blobs.stage(body, { maxBytes: ctx.config.maxUploadBytes });
+  try {
+    await staged.prepare?.(); // slow remote upload happens outside the commit lock
+    const result = await ctx.mutex.run(async () => {
+      // Under the commit lock, so concurrent uploads cannot jointly overshoot; before commit, so a
+      // rejected blob leaves nothing behind.
+      assertBlobFits(ctx, authz().owner_id, staged);
+      await staged.commit();
+      return tx(ctx.db, () => {
+        // Re-check inside the transaction: permissions may have changed while streaming.
+        const parentNow = authz();
+        const existing = one<NodeRow>(
+          ctx.db,
+          'SELECT * FROM nodes WHERE parent_id = ? AND name = ? AND deleted_at IS NULL',
+          parentId,
+          name,
+        );
+        if (opts.expect && existing?.id !== opts.expect.nodeId) {
+          throw new AppError(409, 'version_conflict', 'The file was renamed, moved or deleted while you were editing');
+        }
+        if (existing) {
+          if (existing.type !== 'file') throw new AppError(409, 'name_conflict', 'A folder with this name exists');
+          const cur = existing.current_version_id
+            ? one<VersionRow>(ctx.db, 'SELECT * FROM versions WHERE id = ?', existing.current_version_id)
+            : undefined;
+          if (cur?.blob_hash === staged.hash) return { nodeId: existing.id, unchanged: true };
+          if (opts.expect && cur?.version_no !== opts.expect.version) {
+            throw new AppError(409, 'version_conflict', 'Someone else saved a newer version');
+          }
+          addVersion(ctx, existing, staged, mime, user.id, comment, null);
+          return { nodeId: existing.id, unchanged: false };
+        }
+        const id = randomUUID();
+        const now = Date.now();
+        run(
+          ctx.db,
+          "INSERT INTO nodes(id,parent_id,name,type,owner_id,created_at,updated_at) VALUES (?,?,?,'file',?,?,?)",
+          id,
+          parentId,
+          name,
+          parentNow.owner_id,
+          now,
+          now,
+        );
+        addVersion(ctx, one<NodeRow>(ctx.db, 'SELECT * FROM nodes WHERE id = ?', id)!, staged, mime, user.id, comment, null);
+        return { nodeId: id, unchanged: false };
+      });
+    });
+    const node = nodeDtoById(ctx, result.nodeId, effectiveRole(ctx, user.id, result.nodeId));
+    if (!result.unchanged) {
+      ctx.events.emit('file.uploaded', { userId: user.id, nodeId: result.nodeId, versionNo: node.version! });
+    }
+    return { node, unchanged: result.unchanged };
+  } finally {
+    await staged.abort();
+  }
+}
+
+export function listVersions(ctx: Ctx, user: User, nodeId: string): VersionDto[] {
+  const node = requireRole(ctx, user.id, nodeId, 'viewer');
+  if (node.type !== 'file') throw new AppError(400, 'not_a_file');
+  return all<VersionRow & { created_by_name: string }>(
+    ctx.db,
+    `SELECT v.*, u.name AS created_by_name FROM versions v
+     JOIN users u ON u.id = v.created_by
+     WHERE v.node_id = ? ORDER BY v.version_no DESC`,
+    nodeId,
+  ).map((v) => versionDto(v, node.current_version_id));
+}
+
+/** Resolve the version to serve: a specific number or the current one. */
+export function resolveVersion(ctx: Ctx, node: NodeRow, versionNo?: number): VersionRow {
+  if (node.type !== 'file') throw new AppError(400, 'not_a_file');
+  const v =
+    versionNo === undefined
+      ? node.current_version_id
+        ? one<VersionRow>(ctx.db, 'SELECT * FROM versions WHERE id = ?', node.current_version_id)
+        : undefined
+      : one<VersionRow>(ctx.db, 'SELECT * FROM versions WHERE node_id = ? AND version_no = ?', node.id, versionNo);
+  if (!v) throw notFound();
+  return v;
+}
+
+export function openDownload(ctx: Ctx, user: User, nodeId: string, versionNo?: number) {
+  const node = requireRole(ctx, user.id, nodeId, 'viewer');
+  const version = resolveVersion(ctx, node, versionNo);
+  return { node, version, open: (range?: ByteRange) => ctx.blobs.open(version.blob_hash, range) };
+}
+
+/** Rollback never rewrites history: it appends a new version that points at the old content. */
+export function rollback(ctx: Ctx, user: User, nodeId: string, target: number, comment?: string): NodeDto {
+  const created = tx(ctx.db, () => {
+    const node = requireRole(ctx, user.id, nodeId, 'editor');
+    if (node.type !== 'file') throw new AppError(400, 'not_a_file');
+    const old = one<VersionRow>(ctx.db, 'SELECT * FROM versions WHERE node_id = ? AND version_no = ?', nodeId, target);
+    if (!old) throw new AppError(404, 'version_not_found', 'Version not found');
+    if (old.id === node.current_version_id) throw new AppError(409, 'already_current', 'Already the current version');
+    return addVersion(
+      ctx,
+      node,
+      { hash: old.blob_hash, size: old.size },
+      old.mime,
+      user.id,
+      comment?.slice(0, 500) ?? `Rollback to v${target}`,
+      target,
+    );
+  });
+  ctx.events.emit('file.rolledBack', { userId: user.id, nodeId, fromVersion: target, versionNo: created.version_no });
+  return nodeDtoById(ctx, nodeId, effectiveRole(ctx, user.id, nodeId));
+}
+
+export function moveNode(
+  ctx: Ctx,
+  user: User,
+  nodeId: string,
+  changes: { name?: string; parentId?: string },
+): NodeDto {
+  tx(ctx.db, () => {
+    const node = requireRole(ctx, user.id, nodeId, 'editor');
+    if (node.parent_id === null) throw new AppError(400, 'cannot_modify_root');
+    const name = changes.name === undefined ? node.name : validateName(changes.name);
+    let parentId = node.parent_id;
+    if (changes.parentId !== undefined && changes.parentId !== node.parent_id) {
+      const dest = requireRole(ctx, user.id, changes.parentId, 'editor');
+      if (dest.type !== 'folder') throw new AppError(400, 'not_a_folder');
+      if (dest.owner_id !== node.owner_id) {
+        throw new AppError(400, 'cross_drive_move', 'Cannot move between different drives');
+      }
+      // A folder must not become its own descendant.
+      for (let cur: string | null = dest.id; cur; ) {
+        if (cur === node.id) throw new AppError(400, 'invalid_move', 'Cannot move a folder into itself');
+        cur = one<{ parent_id: string | null }>(ctx.db, 'SELECT parent_id FROM nodes WHERE id = ?', cur)?.parent_id ?? null;
+      }
+      parentId = dest.id;
+    }
+    try {
+      run(ctx.db, 'UPDATE nodes SET name = ?, parent_id = ?, updated_at = ? WHERE id = ?', name, parentId, Date.now(), nodeId);
+    } catch (err) {
+      conflict(err);
+    }
+  });
+  return nodeDtoById(ctx, nodeId, effectiveRole(ctx, user.id, nodeId));
+}
+
+// ---------------------------------------------------------------- trash
+
+export function trashNode(ctx: Ctx, user: User, nodeId: string): void {
+  const node = requireRole(ctx, user.id, nodeId, 'editor');
+  if (node.parent_id === null) throw new AppError(400, 'cannot_modify_root');
+  run(ctx.db, 'UPDATE nodes SET deleted_at = ? WHERE id = ?', Date.now(), nodeId);
+  ctx.events.emit('node.trashed', { userId: user.id, nodeId });
+}
+
+export function restoreNode(ctx: Ctx, user: User, nodeId: string): NodeDto {
+  const node = requireRole(ctx, user.id, nodeId, 'editor', { allowTrashed: true });
+  if (node.deleted_at === null) throw new AppError(400, 'not_trashed');
+  try {
+    run(ctx.db, 'UPDATE nodes SET deleted_at = NULL, updated_at = ? WHERE id = ?', Date.now(), nodeId);
+  } catch (err) {
+    conflict(err);
+  }
+  ctx.events.emit('node.restored', { userId: user.id, nodeId });
+  return nodeDtoById(ctx, nodeId, effectiveRole(ctx, user.id, nodeId));
+}
+
+/** Top-level trashed items of the user's own drive. */
+export function listTrash(ctx: Ctx, user: User): NodeDto[] {
+  return all<NodeJoinRow>(
+    ctx.db,
+    `${NODE_SELECT}
+     WHERE n.owner_id = ? AND n.deleted_at IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM nodes p WHERE p.id = n.parent_id AND p.deleted_at IS NOT NULL)
+     ORDER BY n.deleted_at DESC`,
+    user.id,
+  ).map((r) => toDto(r, 'owner'));
+}
+
+/** Permanently delete a trashed item (drive owner only). Blob data is reclaimed by `gcBlobs`. */
+export function purgeNode(ctx: Ctx, user: User, nodeId: string): void {
+  const node = requireRole(ctx, user.id, nodeId, 'owner', { allowTrashed: true });
+  if (node.deleted_at === null) throw new AppError(400, 'not_trashed', 'Move to trash first');
+  run(ctx.db, 'DELETE FROM nodes WHERE id = ?', nodeId); // cascades to children, versions, grants, shares
+  ctx.events.emit('node.purged', { userId: user.id, nodeId });
+}
+
+// ---------------------------------------------------------------- GC
+
+/**
+ * Delete blob files that no version references. Runs under the same mutex as
+ * "commit blob + reference it", so it can never delete content a concurrent
+ * upload is about to reference.
+ */
+export async function gcBlobs(ctx: Ctx, opts: { graceMs?: number } = {}): Promise<number> {
+  const graceMs = opts.graceMs ?? 60 * 60 * 1000;
+  return ctx.mutex.run(async () => {
+    const now = Date.now();
+    run(
+      ctx.db,
+      `UPDATE blobs SET orphaned_at = ?
+       WHERE orphaned_at IS NULL AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.blob_hash = blobs.hash)`,
+      now,
+    );
+    const stale = all<{ hash: string }>(
+      ctx.db,
+      `SELECT hash FROM blobs
+       WHERE orphaned_at IS NOT NULL AND orphaned_at <= ?
+         AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.blob_hash = blobs.hash)`,
+      now - graceMs,
+    );
+    for (const { hash } of stale) {
+      await ctx.blobs.remove(hash);
+      run(ctx.db, 'DELETE FROM blobs WHERE hash = ?', hash);
+    }
+    return stale.length;
+  });
+}
+
+export { atLeast };
