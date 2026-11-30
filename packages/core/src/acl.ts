@@ -36,9 +36,16 @@ export function effectiveRole(
     if (n.deleted_at !== null && !(opts.allowTrashed && cur === nodeId)) return null;
     if (n.owner_id === userId) best = 'owner';
     else if (best !== 'owner') {
+      // Direct grant and grants to any group the user belongs to: the highest role wins.
       const p = one<{ role: Role }>(
         ctx.db,
-        'SELECT role FROM permissions WHERE node_id = ? AND user_id = ?',
+        `SELECT role FROM (
+           SELECT role FROM permissions WHERE node_id = ?1 AND user_id = ?2
+           UNION ALL
+           SELECT gp.role FROM group_permissions gp
+             JOIN group_members m ON m.group_id = gp.group_id
+             WHERE gp.node_id = ?1 AND m.user_id = ?2
+         ) ORDER BY CASE role WHEN 'editor' THEN 2 ELSE 1 END DESC LIMIT 1`,
         cur,
         userId,
       );

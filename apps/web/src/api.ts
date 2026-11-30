@@ -43,6 +43,27 @@ export interface GrantDto {
   name: string;
   role: 'viewer' | 'editor';
 }
+export interface GroupDto {
+  id: string;
+  name: string;
+  ownerId: string;
+  isOwner: boolean;
+  memberCount: number;
+}
+export interface MemberDto {
+  userId: string;
+  email: string;
+  name: string;
+}
+export interface GroupDetailDto extends GroupDto {
+  members: MemberDto[];
+}
+export interface GroupGrantDto {
+  groupId: string;
+  name: string;
+  role: 'viewer' | 'editor';
+  memberCount: number;
+}
 export interface ShareDto {
   id: string;
   nodeId: string;
@@ -169,7 +190,19 @@ export const api = {
   downloadLink: (id: string, version?: number) =>
     request<{ url: string }>('POST', `/api/nodes/${id}/download-link${version ? `?version=${version}` : ''}`),
 
-  grants: (id: string) => request<{ grants: GrantDto[] }>('GET', `/api/nodes/${id}/permissions`),
+  grants: (id: string) =>
+    request<{ grants: GrantDto[]; groupGrants: GroupGrantDto[] }>('GET', `/api/nodes/${id}/permissions`),
+  grantGroup: (id: string, groupId: string, role: 'viewer' | 'editor') =>
+    request<{ grant: GroupGrantDto }>('PUT', `/api/nodes/${id}/group-permissions`, { groupId, role }),
+  revokeGroup: (id: string, groupId: string) => request<void>('DELETE', `/api/nodes/${id}/group-permissions/${groupId}`),
+
+  groups: () => request<{ groups: GroupDto[] }>('GET', '/api/groups'),
+  group: (id: string) => request<{ group: GroupDetailDto }>('GET', `/api/groups/${id}`),
+  createGroup: (name: string) => request<{ group: GroupDto }>('POST', '/api/groups', { name }),
+  renameGroup: (id: string, name: string) => request<{ group: GroupDto }>('PATCH', `/api/groups/${id}`, { name }),
+  deleteGroup: (id: string) => request<void>('DELETE', `/api/groups/${id}`),
+  addMember: (id: string, email: string) => request<{ member: MemberDto }>('PUT', `/api/groups/${id}/members`, { email }),
+  removeMember: (id: string, userId: string) => request<void>('DELETE', `/api/groups/${id}/members/${userId}`),
   grant: (id: string, email: string, role: 'viewer' | 'editor') =>
     request<{ grant: GrantDto }>('PUT', `/api/nodes/${id}/permissions`, { email, role }),
   revokeGrant: (id: string, userId: string) => request<void>('DELETE', `/api/nodes/${id}/permissions/${userId}`),

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type GrantDto, type NodeDto, type ShareDto } from './api';
+import { api, type GrantDto, type GroupDto, type GroupGrantDto, type NodeDto, type ShareDto } from './api';
+import { navigate } from './router';
 import { formatDate } from './format';
 import { useT } from './i18n';
 import { Icon, IconButton, Modal, useToast } from './ui';
@@ -32,13 +33,20 @@ function People({ node }: { node: NodeDto }) {
   const { t, err } = useT();
   const toast = useToast();
   const [grants, setGrants] = useState<GrantDto[] | null>(null);
+  const [groupGrants, setGroupGrants] = useState<GroupGrantDto[]>([]);
+  const [myGroups, setMyGroups] = useState<GroupDto[]>([]);
+  const [groupId, setGroupId] = useState('');
+  const [groupRole, setGroupRole] = useState<'viewer' | 'editor'>('viewer');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<'viewer' | 'editor'>('viewer');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      setGrants((await api.grants(node.id)).grants);
+      const r = await api.grants(node.id);
+      setGrants(r.grants);
+      setGroupGrants(r.groupGrants);
+      setMyGroups((await api.groups()).groups);
     } catch (e) {
       toast(err(e), 'error');
     }
@@ -77,6 +85,7 @@ function People({ node }: { node: NodeDto }) {
           onChange={(e) => setEmail(e.target.value)}
           required
           autoFocus
+          data-autofocus
         />
         <select aria-label={t('addPerson')} value={role} onChange={(e) => setRole(e.target.value as 'viewer' | 'editor')}>
           <option value="viewer">{roleLabel('viewer')}</option>
@@ -117,6 +126,94 @@ function People({ node }: { node: NodeDto }) {
               onClick={async () => {
                 try {
                   await api.revokeGrant(node.id, g.userId);
+                  await load();
+                } catch (ex) {
+                  toast(err(ex), 'error');
+                }
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+
+      <h3 className="share-subhead">{t('shareGroups')}</h3>
+      {(() => {
+        const addable = myGroups.filter((g) => !groupGrants.some((x) => x.groupId === g.id));
+        return addable.length === 0 ? (
+          <p className="muted small">
+            {t('noGroupsToAdd')}{' '}
+            <a
+              href="/groups"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/groups');
+              }}
+            >
+              {t('manageGroups')}
+            </a>
+          </p>
+        ) : (
+          <form
+            className="inline-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await api.grantGroup(node.id, groupId, groupRole);
+                setGroupId('');
+                await load();
+              } catch (ex) {
+                toast(err(ex), 'error');
+              }
+            }}
+          >
+            <select aria-label={t('chooseGroup')} value={groupId} onChange={(e) => setGroupId(e.target.value)} required>
+              <option value="">{t('chooseGroup')}</option>
+              {addable.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} ({t('members', { n: g.memberCount })})
+                </option>
+              ))}
+            </select>
+            <select aria-label={t('addGroup')} value={groupRole} onChange={(e) => setGroupRole(e.target.value as 'viewer' | 'editor')}>
+              <option value="viewer">{roleLabel('viewer')}</option>
+              <option value="editor">{roleLabel('editor')}</option>
+            </select>
+            <button type="submit" className="primary" disabled={!groupId}>
+              {t('addGroup')}
+            </button>
+          </form>
+        );
+      })()}
+      <p className="muted small">{t('groupTrustNote')}</p>
+      {groupGrants.length === 0 && <p className="muted">{t('noGroupGrants')}</p>}
+      <ul className="people">
+        {groupGrants.map((g) => (
+          <li key={g.groupId}>
+            <div className="who">
+              <strong>{g.name}</strong>
+              <small>{t('members', { n: g.memberCount })}</small>
+            </div>
+            <select
+              aria-label={`${g.name}: ${t('roleViewer')} / ${t('roleEditor')}`}
+              value={g.role}
+              onChange={async (e) => {
+                try {
+                  await api.grantGroup(node.id, g.groupId, e.target.value as 'viewer' | 'editor');
+                  await load();
+                } catch (ex) {
+                  toast(err(ex), 'error');
+                }
+              }}
+            >
+              <option value="viewer">{roleLabel('viewer')}</option>
+              <option value="editor">{roleLabel('editor')}</option>
+            </select>
+            <IconButton
+              icon="x"
+              label={`${t('remove')} ${g.name}`}
+              onClick={async () => {
+                try {
+                  await api.revokeGroup(node.id, g.groupId);
                   await load();
                 } catch (ex) {
                   toast(err(ex), 'error');

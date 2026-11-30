@@ -63,6 +63,98 @@ async function signup(email: string): Promise<Client> {
   };
 }
 
+describe('groups', () => {
+  async function setup() {
+    const owner = await signup('gowner@example.com');
+    const alice = await signup('alice@example.com');
+    const bob = await signup('bob@example.com');
+    const carol = await signup('carol@example.com');
+    const folder = (await owner.json('POST', `/api/nodes/${owner.rootId}/folders`, { name: 'Team' })).node;
+    const sub = (await owner.json('POST', `/api/nodes/${folder.id}/folders`, { name: 'Sub' })).node;
+    await owner.upload(sub.id, 'doc.txt', 'shared text');
+    const mgr = alice; // alice manages the group
+    const group = (await mgr.json('POST', '/api/groups', { name: 'Designers' })).group;
+    return { owner, alice, bob, carol, folder, sub, mgr, group };
+  }
+
+  it('members get the group role, inherited down the tree; non-members get nothing', async () => {
+    const { owner, bob, carol, folder, sub, mgr, group } = await setup();
+    await mgr.json('PUT', `/api/groups/${group.id}/members`, { email: 'bob@example.com' });
+    // the drive owner can only share with a group they own or belong to
+    expect((await owner.req('PUT', `/api/nodes/${folder.id}/group-permissions`, { groupId: group.id, role: 'viewer' })).status).toBe(404);
+    await mgr.json('PUT', `/api/groups/${group.id}/members`, { email: 'gowner@example.com' });
+    expect((await owner.req('PUT', `/api/nodes/${folder.id}/group-permissions`, { groupId: group.id, role: 'viewer' })).status).toBe(200);
+
+    expect((await bob.req('GET', `/api/nodes/${sub.id}/children`)).status).toBe(200); // inherited
+    expect((await carol.req('GET', `/api/nodes/${sub.id}/children`)).status).toBe(404);
+    expect((await bob.upload(sub.id, 'x.txt', 'no')).status).toBe(403); // viewer
+    const shared = (await bob.json('GET', '/api/shared-with-me')).items;
+    expect(shared.map((n: { name: string }) => n.name)).toEqual(['Team']);
+    expect((await owner.json('GET', '/api/shared-with-me')).items).toEqual([]); // own folder never listed
+  });
+
+  it('takes the highest of direct and group roles, and upgrades apply immediately', async () => {
+    const { owner, bob, folder, sub, mgr, group } = await setup();
+    await mgr.json('PUT', `/api/groups/${group.id}/members`, { email: 'bob@example.com' });
+    await mgr.json('PUT', `/api/groups/${group.id}/members`, { email: 'gowner@example.com' });
+    await owner.json('PUT', `/api/nodes/${folder.id}/group-permissions`, { groupId: group.id, role: 'viewer' });
+    await owner.json('PUT', `/api/nodes/${folder.id}/permissions`, { email: 'bob@example.com', role: 'editor' });
+    expect((await bob.upload(sub.id, 'y.txt', 'ok')).status).toBe(201); // direct editor beats group viewer
+    await owner.req('DELETE', `/api/nodes/${folder.id}/permissions/${(await bob.json('GET', '/api/me')).user.id}`);
+    expect((await bob.upload(sub.id, 'z.txt', 'no')).status).toBe(403); // back to group viewer
+    await owner.json('PUT', `/api/nodes/${folder.id}/group-permissions`, { groupId: group.id, role: 'editor' });
+    expect((await bob.upload(sub.id, 'z.txt', 'now')).status).toBe(201);
+  });
+
+  it('removing a member, leaving, or deleting the group ends access at once', async () => {
+    const { owner, bob, carol, folder, sub, mgr, group } = await setup();
+    const bobId = (await bob.json('GET', '/api/me')).user.id;
+    for (const e of ['bob@example.com', 'carol@example.com', 'gowner@example.com']) {
+      await mgr.json('PUT', `/api/groups/${group.id}/members`, { email: e });
+    }
+    await owner.json('PUT', `/api/nodes/${folder.id}/group-permissions`, { groupId: group.id, role: 'viewer' });
+    expect((await bob.req('GET', `/api/nodes/${sub.id}/children`)).status).toBe(200);
+
+    expect((await carol.req('DELETE', `/api/groups/${group.id}/members/${bobId}`)).status).toBe(403); // not the manager
+    await mgr.req('DELETE', `/api/groups/${group.id}/members/${bobId}`);
+    expect((await bob.req('GET', `/api/nodes/${sub.id}/children`)).status).toBe(404);
+
+    const carolId = (await carol.json('GET', '/api/me')).user.id;
+    expect((await carol.req('DELETE', `/api/groups/${group.id}/members/${carolId}`)).status).toBe(204); // leave
+    expect((await carol.req('GET', `/api/nodes/${sub.id}/children`)).status).toBe(404);
+
+    const alice = (await mgr.json('GET', '/api/me')).user;
+    expect((await mgr.req('DELETE', `/api/groups/${group.id}/members/${alice.id}`)).status).toBe(400); // owner cannot leave
+    await mgr.req('DELETE', `/api/groups/${group.id}`);
+    expect((await owner.json('GET', `/api/nodes/${folder.id}/permissions`)).groupGrants).toEqual([]);
+  });
+
+  it('only the manager manages; non-members cannot see the group; names are unique per manager', async () => {
+    const { bob, mgr, group } = await setup();
+    expect((await bob.req('GET', `/api/groups/${group.id}`)).status).toBe(404);
+    expect((await bob.req('PUT', `/api/groups/${group.id}/members`, { email: 'bob@example.com' })).status).toBe(404);
+    await mgr.json('PUT', `/api/groups/${group.id}/members`, { email: 'bob@example.com' });
+    expect((await bob.req('PUT', `/api/groups/${group.id}/members`, { email: 'bob@example.com' })).status).toBe(403);
+    expect((await bob.req('DELETE', `/api/groups/${group.id}`)).status).toBe(403);
+    expect((await mgr.req('POST', '/api/groups', { name: 'designers' })).status).toBe(409);
+    expect((await bob.json('POST', '/api/groups', { name: 'Designers' })).group.isOwner).toBe(true); // another manager may reuse it
+    expect((await bob.json('GET', '/api/groups')).groups.map((g: { name: string }) => g.name)).toEqual(['Designers', 'Designers']);
+    expect((await mgr.req('PUT', `/api/groups/${group.id}/members`, { email: 'nobody@example.com' })).status).toBe(404);
+    const detail = (await bob.json('GET', `/api/groups/${group.id}`)).group;
+    expect(detail.members.map((m: { email: string }) => m.email)).toEqual(['alice@example.com', 'bob@example.com']);
+  });
+
+  it('a trashed folder hides group access like any other', async () => {
+    const { owner, bob, folder, sub, mgr, group } = await setup();
+    await mgr.json('PUT', `/api/groups/${group.id}/members`, { email: 'bob@example.com' });
+    await mgr.json('PUT', `/api/groups/${group.id}/members`, { email: 'gowner@example.com' });
+    await owner.json('PUT', `/api/nodes/${folder.id}/group-permissions`, { groupId: group.id, role: 'editor' });
+    await owner.req('DELETE', `/api/nodes/${folder.id}`);
+    expect((await bob.req('GET', `/api/nodes/${sub.id}/children`)).status).toBe(404);
+    expect((await bob.json('GET', '/api/shared-with-me')).items).toEqual([]);
+  });
+});
+
 describe('online editing (save with base version)', () => {
   const save = (c: Client, id: string, base: number | string, text: string) =>
     app.request(`/api/nodes/${id}/content?baseVersion=${base}`, {

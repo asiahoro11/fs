@@ -157,11 +157,13 @@ export function getPath(ctx: Ctx, user: User, id: string): Array<{ id: string; n
 export function sharedWithMe(ctx: Ctx, user: User): NodeDto[] {
   return all<NodeJoinRow & { role: Role }>(
     ctx.db,
-    `SELECT n.*, v.version_no, v.size, v.mime, p.role AS role
-     FROM permissions p
-     JOIN nodes n ON n.id = p.node_id
+    `SELECT n.*, v.version_no, v.size, v.mime, 'viewer' AS role
+     FROM nodes n
      LEFT JOIN versions v ON v.id = n.current_version_id
-     WHERE p.user_id = ? AND n.deleted_at IS NULL
+     WHERE n.deleted_at IS NULL AND n.owner_id != ?1 AND (
+       n.id IN (SELECT node_id FROM permissions WHERE user_id = ?1)
+       OR n.id IN (SELECT gp.node_id FROM group_permissions gp
+                   JOIN group_members m ON m.group_id = gp.group_id WHERE m.user_id = ?1))
      ORDER BY n.name COLLATE NOCASE`,
     user.id,
   )

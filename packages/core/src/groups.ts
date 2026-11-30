@@ -1,0 +1,190 @@
+import { randomUUID } from 'node:crypto';
+import type { Ctx } from './context';
+import { all, isUniqueViolation, one, run, tx } from './db';
+import { AppError, forbidden, notFound } from './errors';
+import type { User } from './types';
+
+const MAX_GROUPS_PER_OWNER = 100;
+const MAX_MEMBERS = 1000;
+
+export interface GroupDto {
+  id: string;
+  name: string;
+  ownerId: string;
+  isOwner: boolean;
+  memberCount: number;
+}
+export interface MemberDto {
+  userId: string;
+  email: string;
+  name: string;
+}
+export interface GroupDetailDto extends GroupDto {
+  members: MemberDto[];
+}
+
+interface GroupRow {
+  id: string;
+  name: string;
+  owner_id: string;
+  created_at: number;
+}
+
+export function validateGroupName(raw: string): string {
+  const name = raw.trim();
+  if (name.length < 1 || name.length > 100 || /[\u0000-\u001f]/.test(name)) throw new AppError(400, 'invalid_name');
+  return name;
+}
+
+const isMember = (ctx: Ctx, groupId: string, userId: string): boolean =>
+  !!one(ctx.db, 'SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?', groupId, userId);
+
+/** A group is visible (and usable for sharing) to its owner and its members; others get 404. */
+function visibleGroup(ctx: Ctx, user: User, groupId: string): GroupRow {
+  const g = one<GroupRow>(ctx.db, 'SELECT * FROM groups WHERE id = ?', groupId);
+  if (!g || (g.owner_id !== user.id && !isMember(ctx, g.id, user.id))) throw notFound();
+  return g;
+}
+function ownedGroup(ctx: Ctx, user: User, groupId: string): GroupRow {
+  const g = visibleGroup(ctx, user, groupId);
+  if (g.owner_id !== user.id) throw forbidden();
+  return g;
+}
+
+const dto = (ctx: Ctx, g: GroupRow, user: User): GroupDto => ({
+  id: g.id,
+  name: g.name,
+  ownerId: g.owner_id,
+  isOwner: g.owner_id === user.id,
+  memberCount: one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?', g.id)!.n,
+});
+
+export function listGroups(ctx: Ctx, user: User): GroupDto[] {
+  return all<GroupRow>(
+    ctx.db,
+    `SELECT g.* FROM groups g
+     WHERE g.owner_id = ?1 OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?1)
+     ORDER BY g.name COLLATE NOCASE`,
+    user.id,
+  ).map((g) => dto(ctx, g, user));
+}
+
+export function getGroup(ctx: Ctx, user: User, groupId: string): GroupDetailDto {
+  const g = visibleGroup(ctx, user, groupId);
+  const members = all<{ user_id: string; email: string; name: string }>(
+    ctx.db,
+    `SELECT u.id AS user_id, u.email, u.name FROM group_members m JOIN users u ON u.id = m.user_id
+     WHERE m.group_id = ? ORDER BY u.email`,
+    g.id,
+  ).map((m) => ({ userId: m.user_id, email: m.email, name: m.name }));
+  return { ...dto(ctx, g, user), members };
+}
+
+export function createGroup(ctx: Ctx, user: User, rawName: string): GroupDto {
+  const name = validateGroupName(rawName);
+  const id = randomUUID();
+  tx(ctx.db, () => {
+    const n = one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM groups WHERE owner_id = ?', user.id)!.n;
+    if (n >= MAX_GROUPS_PER_OWNER) throw new AppError(400, 'limit_reached', 'Too many groups');
+    try {
+      run(ctx.db, 'INSERT INTO groups(id,name,owner_id,created_at) VALUES (?,?,?,?)', id, name, user.id, Date.now());
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new AppError(409, 'name_conflict', 'You already have a group with this name');
+      throw err;
+    }
+    run(ctx.db, 'INSERT INTO group_members(group_id,user_id,created_at) VALUES (?,?,?)', id, user.id, Date.now());
+  });
+  return dto(ctx, one<GroupRow>(ctx.db, 'SELECT * FROM groups WHERE id = ?', id)!, user);
+}
+
+export function renameGroup(ctx: Ctx, user: User, groupId: string, rawName: string): GroupDto {
+  const g = ownedGroup(ctx, user, groupId);
+  try {
+    run(ctx.db, 'UPDATE groups SET name = ? WHERE id = ?', validateGroupName(rawName), g.id);
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new AppError(409, 'name_conflict', 'You already have a group with this name');
+    throw err;
+  }
+  return dto(ctx, one<GroupRow>(ctx.db, 'SELECT * FROM groups WHERE id = ?', g.id)!, user);
+}
+
+/** Deleting a group removes every grant made to it (cascade), so access it gave ends immediately. */
+export function deleteGroup(ctx: Ctx, user: User, groupId: string): void {
+  const g = ownedGroup(ctx, user, groupId);
+  run(ctx.db, 'DELETE FROM groups WHERE id = ?', g.id);
+}
+
+export function addMember(ctx: Ctx, user: User, groupId: string, email: string): MemberDto {
+  const g = ownedGroup(ctx, user, groupId);
+  const target = one<{ id: string; email: string; name: string }>(
+    ctx.db,
+    'SELECT id, email, name FROM users WHERE email = ?',
+    email.trim().toLowerCase(),
+  );
+  if (!target) throw new AppError(404, 'user_not_found', 'No such user');
+  tx(ctx.db, () => {
+    const n = one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?', g.id)!.n;
+    if (n >= MAX_MEMBERS && !isMember(ctx, g.id, target.id)) throw new AppError(400, 'limit_reached', 'Too many members');
+    run(
+      ctx.db,
+      'INSERT INTO group_members(group_id,user_id,created_at) VALUES (?,?,?) ON CONFLICT(group_id,user_id) DO NOTHING',
+      g.id,
+      target.id,
+      Date.now(),
+    );
+  });
+  return { userId: target.id, email: target.email, name: target.name };
+}
+
+/** The owner removes anyone but themself; any member may leave. The owner must delete the group instead. */
+export function removeMember(ctx: Ctx, user: User, groupId: string, targetUserId: string): void {
+  const g = visibleGroup(ctx, user, groupId);
+  if (targetUserId === g.owner_id) throw new AppError(400, 'owner_cannot_leave', 'Delete the group instead');
+  if (user.id !== g.owner_id && user.id !== targetUserId) throw forbidden();
+  run(ctx.db, 'DELETE FROM group_members WHERE group_id = ? AND user_id = ?', g.id, targetUserId);
+}
+
+// ---------------------------------------------------------------- grants of nodes to groups
+
+export interface GroupGrantDto {
+  groupId: string;
+  name: string;
+  role: 'viewer' | 'editor';
+  memberCount: number;
+}
+
+export function listGroupGrants(ctx: Ctx, nodeId: string): GroupGrantDto[] {
+  return all<{ group_id: string; name: string; role: 'viewer' | 'editor'; n: number }>(
+    ctx.db,
+    `SELECT gp.group_id, g.name, gp.role,
+            (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS n
+     FROM group_permissions gp JOIN groups g ON g.id = gp.group_id
+     WHERE gp.node_id = ? ORDER BY g.name COLLATE NOCASE`,
+    nodeId,
+  ).map((r) => ({ groupId: r.group_id, name: r.name, role: r.role, memberCount: r.n }));
+}
+
+/** Caller must already be the node's owner; the group must be one they own or belong to. */
+export function grantToGroup(
+  ctx: Ctx,
+  user: User,
+  nodeId: string,
+  groupId: string,
+  role: 'viewer' | 'editor',
+): GroupGrantDto {
+  const g = visibleGroup(ctx, user, groupId);
+  run(
+    ctx.db,
+    `INSERT INTO group_permissions(node_id,group_id,role,created_at) VALUES (?,?,?,?)
+     ON CONFLICT(node_id,group_id) DO UPDATE SET role = excluded.role`,
+    nodeId,
+    g.id,
+    role,
+    Date.now(),
+  );
+  return listGroupGrants(ctx, nodeId).find((x) => x.groupId === g.id)!;
+}
+
+export function revokeFromGroup(ctx: Ctx, nodeId: string, groupId: string): void {
+  run(ctx.db, 'DELETE FROM group_permissions WHERE node_id = ? AND group_id = ?', nodeId, groupId);
+}

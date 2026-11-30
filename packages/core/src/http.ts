@@ -1,11 +1,13 @@
 import { Readable } from 'node:stream';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { z, ZodError } from 'zod';
+import { requireRole } from './acl';
 import { authenticate, login, logout, register } from './auth';
 import type { Ctx } from './context';
 import { AppError } from './errors';
 import * as files from './files';
 import { randomToken } from './security';
+import * as groups from './groups';
 import * as quota from './quota';
 import * as sharing from './sharing';
 import type { ByteRange } from './storage';
@@ -457,8 +459,46 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
 
   // ------------------------------------------------ permissions
   app.get('/api/nodes/:id/permissions', (c) =>
-    c.json({ grants: sharing.listGrants(ctx, c.get('user'), c.req.param('id')) }),
+    c.json({
+      grants: sharing.listGrants(ctx, c.get('user'), c.req.param('id')),
+      groupGrants: groups.listGroupGrants(ctx, c.req.param('id')), // listGrants has already required 'owner'
+    }),
   );
+  app.put('/api/nodes/:id/group-permissions', async (c) => {
+    const { groupId, role } = await body(c, z.object({ groupId: z.string(), role: z.enum(['viewer', 'editor']) }));
+    const node = requireRole(ctx, c.get('user').id, c.req.param('id'), 'owner');
+    if (node.parent_id === null) throw new AppError(400, 'cannot_share_root', 'Share a folder inside your drive instead');
+    return c.json({ grant: groups.grantToGroup(ctx, c.get('user'), node.id, groupId, role) });
+  });
+  app.delete('/api/nodes/:id/group-permissions/:groupId', (c) => {
+    const node = requireRole(ctx, c.get('user').id, c.req.param('id'), 'owner');
+    groups.revokeFromGroup(ctx, node.id, c.req.param('groupId'));
+    return c.body(null, 204);
+  });
+
+  // ------------------------------------------------ groups
+  app.get('/api/groups', (c) => c.json({ groups: groups.listGroups(ctx, c.get('user')) }));
+  app.post('/api/groups', async (c) => {
+    const { name } = await body(c, z.object({ name: z.string() }));
+    return c.json({ group: groups.createGroup(ctx, c.get('user'), name) }, 201);
+  });
+  app.get('/api/groups/:id', (c) => c.json({ group: groups.getGroup(ctx, c.get('user'), c.req.param('id')) }));
+  app.patch('/api/groups/:id', async (c) => {
+    const { name } = await body(c, z.object({ name: z.string() }));
+    return c.json({ group: groups.renameGroup(ctx, c.get('user'), c.req.param('id'), name) });
+  });
+  app.delete('/api/groups/:id', (c) => {
+    groups.deleteGroup(ctx, c.get('user'), c.req.param('id'));
+    return c.body(null, 204);
+  });
+  app.put('/api/groups/:id/members', async (c) => {
+    const { email } = await body(c, z.object({ email: z.string() }));
+    return c.json({ member: groups.addMember(ctx, c.get('user'), c.req.param('id'), email) });
+  });
+  app.delete('/api/groups/:id/members/:userId', (c) => {
+    groups.removeMember(ctx, c.get('user'), c.req.param('id'), c.req.param('userId'));
+    return c.body(null, 204);
+  });
   app.put('/api/nodes/:id/permissions', async (c) => {
     const { email, role } = await body(c, z.object({ email: z.string(), role: z.enum(['viewer', 'editor']) }));
     return c.json({ grant: sharing.grant(ctx, c.get('user'), c.req.param('id'), email, role) });

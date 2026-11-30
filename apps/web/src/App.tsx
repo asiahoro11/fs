@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, hasToken, setToken, setUnauthorizedHandler, type Storage, type User } from './api';
 import { EditorView } from './EditorView';
+import { GroupsView } from './GroupsView';
 import { FolderView, SharedView, TrashView } from './Files';
 import { useT } from './i18n';
 import { Login } from './Login';
@@ -47,6 +48,7 @@ export function App() {
         {route.page === 'folder' && <FolderView user={user} folderId={route.id} />}
         {route.page === 'shared' && <SharedView />}
         {route.page === 'trash' && <TrashView />}
+        {route.page === 'groups' && <GroupsView user={user} />}
         {route.page === 'edit' && <EditorView key={route.id} id={route.id} />}
       </Shell>
     </UploadProvider>
@@ -94,6 +96,7 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
   const items: Array<{ to: string; label: string; icon: IconName; active: boolean }> = [
     { to: '/', label: t('myFiles'), icon: 'folder', active: route.page === 'folder' },
     { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared' },
+    { to: '/groups', label: t('groups'), icon: 'group', active: route.page === 'groups' },
     { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash' },
   ];
   return (

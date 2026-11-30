@@ -859,3 +859,38 @@ ul.public-list .name-btn {
 .notice.conflict p {
   margin: 0.25rem 0 0.5rem;
 }
+
+/* ------------------------------------------------------------ groups */
+.groups-intro {
+  margin: 0;
+  max-width: 60ch;
+}
+.group-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+}
+.group-list > li {
+  border-bottom: 1px solid var(--border);
+}
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 0.75rem 1.25rem;
+  text-align: start;
+}
+.group-head .muted {
+  margin-inline-start: auto;
+}
+.group-detail {
+  padding: 0 1.25rem 1rem 2.6rem;
+}
+.share-subhead {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.95rem;
+}

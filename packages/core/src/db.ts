@@ -120,6 +120,30 @@ const MIGRATIONS: string[] = [
   /* 3: per-user storage quota (NULL = instance default) */ `
   ALTER TABLE users ADD COLUMN quota_bytes INTEGER;
   `,
+  /* 4: groups (members get the access granted to the group) */ `
+  CREATE TABLE groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    owner_id TEXT NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX groups_owner_name ON groups(owner_id, name COLLATE NOCASE);
+  CREATE TABLE group_members (
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (group_id, user_id)
+  );
+  CREATE INDEX group_members_user ON group_members(user_id);
+  CREATE TABLE group_permissions (
+    node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('viewer','editor')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (node_id, group_id)
+  );
+  CREATE INDEX group_permissions_group ON group_permissions(group_id);
+  `,
 ];
 
 export function openDb(path: string): DB {

@@ -20,6 +20,7 @@ const PATHS = {
   users: 'M9 11a3 3 0 100-6 3 3 0 000 6zM3 20v-1a5 5 0 0110 0v1M16 5a3 3 0 010 6M21 20v-1a5 5 0 00-4-4.9',
   check: 'M5 12l5 5 9-10',
   pause: 'M8 5v14M16 5v14',
+  group: 'M12 4a3 3 0 100 6 3 3 0 000-6zM5 20v-1a7 7 0 0114 0v1',
   code: 'M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14',
   play: 'M7 5l12 7-12 7z',
 } as const;
@@ -85,6 +86,9 @@ export function Modal({
   useEffect(() => {
     const d = ref.current!;
     if (!d.open) d.showModal(); // modal: inert page, focus containment, Esc / back gesture, focus return
+    // showModal() focuses the first focusable element (the close button) and React's autoFocus ran
+    // before the dialog was open, so move focus to the field/button that asked for it.
+    d.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => {
       if (d.open) d.close();
     };
@@ -136,7 +140,7 @@ export function ConfirmDialog(props: {
         }}
       >
         {/* the safe action gets initial focus in a destructive confirmation */}
-        <button type="button" autoFocus onClick={props.onClose}>
+        <button type="button" autoFocus data-autofocus onClick={props.onClose}>
           {t('cancel')}
         </button>
         <button type="submit" className={props.danger ? 'danger' : 'primary'} disabled={busy}>
@@ -179,6 +183,7 @@ export function NameDialog(props: {
           <span>{props.label}</span>
           <input
             autoFocus
+            data-autofocus
             value={name}
             onChange={(e) => setName(e.target.value)}
             onFocus={(e) => props.initial && e.currentTarget.setSelectionRange(0, props.initial.replace(/\.[^.]+$/, '').length)}
