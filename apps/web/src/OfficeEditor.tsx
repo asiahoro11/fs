@@ -33,11 +33,23 @@ function loadApi(base: string): Promise<void> {
 }
 
 /** Word / Excel / PowerPoint editing through OnlyOffice Docs. The server signs the configuration. */
-export function OfficeEditor({ node }: { node: NodeDto }) {
+export function OfficeEditor({
+  node,
+  fetchConfig,
+  onBack,
+  viewOnly = false,
+}: {
+  node: NodeDto;
+  /** Where the signed configuration comes from. Defaults to the signed-in endpoint; public links pass their own. */
+  fetchConfig?: (mode: 'edit' | 'view', lang: string) => ReturnType<typeof api.officeConfig>;
+  onBack?: () => void;
+  /** Public links: no edit/view toggle, nothing can be changed. */
+  viewOnly?: boolean;
+}) {
   const { t, err, lang } = useT();
   const [problem, setProblem] = useState<string | null>(null);
   const [canEdit, setCanEdit] = useState<boolean | null>(null);
-  const [mode, setMode] = useState<'edit' | 'view'>('edit');
+  const [mode, setMode] = useState<'edit' | 'view'>(viewOnly ? 'view' : 'edit');
   const editor = useRef<DocEditor | null>(null);
 
   useEffect(() => {
@@ -45,7 +57,7 @@ export function OfficeEditor({ node }: { node: NodeDto }) {
     setProblem(null);
     (async () => {
       try {
-        const r = await api.officeConfig(node.id, mode, lang);
+        const r = await (fetchConfig ?? ((m, l) => api.officeConfig(node.id, m, l)))(mode, lang);
         if (cancelled) return;
         setCanEdit(r.canEdit);
         try {
@@ -70,7 +82,7 @@ export function OfficeEditor({ node }: { node: NodeDto }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.id, mode, lang]);
 
-  const back = () => navigate(node.parentId ? `/f/${node.parentId}` : '/');
+  const back = onBack ?? (() => navigate(node.parentId ? `/f/${node.parentId}` : '/'));
 
   return (
     <div className="pane editor-pane">
@@ -85,7 +97,7 @@ export function OfficeEditor({ node }: { node: NodeDto }) {
           {canEdit !== null && (
             <span className="muted editor-status">{canEdit ? t('officeAutosave') : t('officeViewOnly')}</span>
           )}
-          {canEdit === false && mode === 'edit' ? null : (
+          {viewOnly || (canEdit === false && mode === 'edit') ? null : (
             <button type="button" onClick={() => setMode(mode === 'edit' ? 'view' : 'edit')} hidden={canEdit === false}>
               {mode === 'edit' ? t('view') : t('edit')}
             </button>

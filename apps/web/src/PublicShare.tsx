@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, downloadPublic, type NodeDto } from './api';
+import { editorFor, type Features } from './editors';
+import { OfficeEditor } from './OfficeEditor';
 import { formatDate, formatSize } from './format';
 import { useT } from './i18n';
 import { Icon, IconButton, LangSwitch, useToast } from './ui';
@@ -8,9 +10,17 @@ type State = { s: 'loading' } | { s: 'password'; wrong: boolean } | { s: 'missin
 
 /** Public, no-login page for /s/:token links. */
 export function PublicShare({ token }: { token: string }) {
-  const { t, err } = useT();
+  const { t, err, lang } = useT();
   const toast = useToast();
   const [state, setState] = useState<State>({ s: 'loading' });
+  const [features, setFeatures] = useState<Features>({});
+  const [viewing, setViewing] = useState<NodeDto | null>(null);
+  useEffect(() => {
+    api
+      .authProviders()
+      .then((p) => setFeatures(p.features ?? {}))
+      .catch(() => {});
+  }, []);
   const [pw, setPw] = useState<string | undefined>();
   const [pwInput, setPwInput] = useState('');
   // stack of folders we've drilled into; first entry is the shared root
@@ -58,6 +68,19 @@ export function PublicShare({ token }: { token: string }) {
     }
   };
   const download = (n: NodeDto) => downloadPublic(token, n, pw).catch((e) => toast(err(e), 'error'));
+  const canView = (n: NodeDto) => editorFor(n, features) === 'office';
+
+  // View an Office document in the browser (read-only; the server signs a view-only configuration).
+  if (viewing) {
+    return (
+      <OfficeEditor
+        node={viewing}
+        viewOnly
+        onBack={() => setViewing(null)}
+        fetchConfig={(_mode, l) => api.publicOfficeConfig(token, viewing.id, pw, l || lang)}
+      />
+    );
+  }
 
   return (
     <main className="auth wide">
@@ -94,6 +117,11 @@ export function PublicShare({ token }: { token: string }) {
                 {formatSize(state.root.size)} · {formatDate(state.root.updatedAt)}
               </div>
             </div>
+            {canView(state.root) && (
+              <button type="button" onClick={() => setViewing(state.root)}>
+                <Icon name="code" /> {t('view')}
+              </button>
+            )}
             <button type="button" className="primary" onClick={() => download(state.root)}>
               <Icon name="download" /> {t('download')}
             </button>
@@ -133,6 +161,7 @@ export function PublicShare({ token }: { token: string }) {
                       <span className="node-name">{n.name}</span>
                     </button>
                     <span className="muted small">{n.type === 'file' ? formatSize(n.size) : ''}</span>
+                    {n.type === 'file' && canView(n) && <IconButton icon="code" label={`${t('view')}: ${n.name}`} onClick={() => setViewing(n)} />}
                     {n.type === 'file' && <IconButton icon="download" label={`${t('download')}: ${n.name}`} onClick={() => download(n)} />}
                   </li>
                 ))}

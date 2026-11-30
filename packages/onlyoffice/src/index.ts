@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Context, Hono } from 'hono';
-import { AppError, atLeast, auth, clientIp, effectiveRole, files, type Ctx, type Env, type Plugin, type User } from '@fs/core';
+import { AppError, atLeast, auth, clientIp, effectiveRole, files, sharing, type Ctx, type Env, type Plugin, type User } from '@fs/core';
 import { officeConfigFromEnv, type OfficeConfig } from './config';
 import { OFFICE_EDIT_EXTENSIONS, OFFICE_VIEW_EXTENSIONS, extensionOf, officeFormat } from './formats';
 import { signJwt, verifyJwt } from './jwt';
@@ -42,7 +42,7 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
   const tokenSecret = createHmac('sha256', cfg.jwtSecret).update('fs-onlyoffice-access-token-v1').digest('hex');
   const mint = (claims: Record<string, unknown>, ttlS: number) =>
     signJwt({ ...claims, exp: Math.floor(Date.now() / 1000) + ttlS }, tokenSecret);
-  const readToken = (c: Context, kind: 'file' | 'cb') => {
+  const readToken = (c: Context, kind: 'file' | 'cb' | 'sfile') => {
     const claims = verifyJwt(c.req.query('t') ?? '', tokenSecret);
     return claims && claims.k === kind && typeof claims.n === 'string' && typeof claims.u === 'string' ? claims : null;
   };
@@ -107,9 +107,10 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
         const config: Record<string, unknown> = {
           // Same key => same editing session: people opening the same version co-edit. A save creates the
           // next version, which changes the key, so Document Server never serves a stale cached copy.
+          // Read-only sessions get a key of their own (-ro), so viewers never see an editor's unsaved changes.
           document: {
             fileType: fmt.ext,
-            key: `${node.id}.${version.version_no}`,
+            key: canEdit ? `${node.id}.${version.version_no}` : `${node.id}.${version.version_no}-ro`,
             title: node.name,
             url: `${cfg.fsUrl}/api/onlyoffice/file?t=${mint({ k: 'file', n: node.id, v: version.version_no, u: user.id }, FILE_TOKEN_TTL_S)}`,
             permissions: { edit: canEdit, comment: canEdit, review: canEdit, download: true, print: true, copy: true },
@@ -134,10 +135,63 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
     setupPublic(ctx: Ctx, app: Hono<Env>) {
       ctx.features.office = { edit: OFFICE_EDIT_EXTENSIONS, view: OFFICE_VIEW_EXTENSIONS };
 
+      // GET /api/s/:token/nodes/:id/office-config — view-only configuration for someone holding a public link
+      // (no account). Password-protected links need X-Share-Password, exactly like the other public endpoints.
+      app.get('/api/s/:token/nodes/:id/office-config', async (c) => {
+        const ip = clientIp(ctx, c);
+        ctx.limits.shareFailIp.assert(ip);
+        let opened;
+        try {
+          opened = await sharing.openShareDetailed(ctx, c.req.param('token'), c.req.header('x-share-password'));
+        } catch (e) {
+          if (e instanceof AppError && e.code === 'wrong_password') ctx.limits.shareFailIp.record(ip);
+          throw e;
+        }
+        const target = sharing.resolveSharedDescendant(ctx, opened.node, c.req.param('id')); // must lie inside the shared item
+        const { node, version } = sharing.shareFileById(ctx, opened.shareId, target.id, files.currentVersionNo(ctx, target));
+        const fmt = officeFormat(node.name);
+        if (!fmt) throw new AppError(400, 'unsupported_type', 'This file type cannot be opened in the office viewer');
+        if (version.size > cfg.maxBytes) throw new AppError(413, 'too_large', 'File too large for the office viewer');
+        const lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(c.req.query('lang') ?? '') ? c.req.query('lang')! : 'en';
+        const config: Record<string, unknown> = {
+          document: {
+            fileType: fmt.ext,
+            key: `${node.id}.${version.version_no}-ro`,
+            title: node.name,
+            url: `${cfg.fsUrl}/api/onlyoffice/file?t=${mint({ k: 'sfile', s: opened.shareId, n: node.id, v: version.version_no, u: 'public' }, FILE_TOKEN_TTL_S)}`,
+            permissions: { edit: false, comment: false, review: false, download: true, print: true, copy: true },
+          },
+          documentType: fmt.kind,
+          editorConfig: { mode: 'view', lang, user: { id: 'public', name: 'Guest' }, customization: { forcesave: false } },
+          width: '100%',
+          height: '100%',
+        };
+        config.token = signJwt(config, cfg.jwtSecret);
+        return c.json({ documentServerUrl: cfg.url, canEdit: false, config });
+      });
+
       // GET /api/onlyoffice/file?t= — Document Server downloads the exact version the session was opened on.
       app.get('/api/onlyoffice/file', (c) => {
         const ip = clientIp(ctx, c);
         ctx.limits.authFailIp.assert(ip);
+        // A public-link session: authorised by the share (re-checked now), not by a user.
+        const shared = readToken(c, 'sfile');
+        if (shared) {
+          if (typeof shared.v !== 'number' || typeof shared.s !== 'string') {
+            ctx.limits.authFailIp.record(ip);
+            throw new AppError(403, 'forbidden', 'Invalid or expired link');
+          }
+          const { node, version, open } = sharing.shareFileById(ctx, shared.s, String(shared.n), shared.v);
+          return new Response(Readable.toWeb(open()) as ReadableStream, {
+            headers: {
+              'Content-Type': version.mime,
+              'Content-Length': String(version.size),
+              'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(node.name)}`,
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'private, no-store',
+            },
+          });
+        }
         const claims = readToken(c, 'file');
         const user = claims ? auth.userById(ctx, String(claims.u)) : null;
         if (!claims || !user || typeof claims.v !== 'number') {

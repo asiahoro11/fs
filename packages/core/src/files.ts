@@ -120,6 +120,11 @@ function conflict(err: unknown): never {
 
 // ---------------------------------------------------------------- read
 
+/** Number of a file's current version. No permission check: callers hold their own authorisation. */
+export function currentVersionNo(ctx: Ctx, node: NodeRow): number {
+  return resolveVersion(ctx, node).version_no;
+}
+
 /** Minimal facts about a node WITHOUT any permission check, for integrations holding their own authorisation. */
 export function nodeMeta(ctx: Ctx, id: string): { id: string; name: string; parent_id: string | null; owner_id: string; deleted: boolean; mime: string | null } | null {
   const r = one<NodeJoinRow>(ctx.db, `${NODE_SELECT} WHERE n.id = ?`, id);

@@ -392,6 +392,7 @@ describe('external identities (SSO / directory)', () => {
       local: true,
       registration: true,
       providers: [{ id: 'ldap', type: 'ldap', label: 'Corp directory' }],
+      features: {},
     });
     ctx.config.localLogin = false;
     const post = (p: string) =>

@@ -209,6 +209,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       local: ctx.config.localLogin,
       registration: ctx.config.localLogin && ctx.config.allowRegistration,
       providers: ctx.authProviders,
+      features: ctx.features,
     }),
   );
   const requireLocal = () => {

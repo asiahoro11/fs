@@ -133,7 +133,11 @@ export function revokeShare(ctx: Ctx, user: User, shareId: string): void {
  * Every failure that could reveal whether a token exists is a plain 404.
  */
 export async function openShare(ctx: Ctx, token: string, password?: string): Promise<NodeRow> {
-  const s = one<ShareRow>(ctx.db, 'SELECT * FROM share_links WHERE token_hash = ?', sha256(token));
+  return (await openShareDetailed(ctx, token, password)).node;
+}
+
+/** The shared node if its link is still usable (not revoked/expired, node and ancestors alive). */
+function liveShareNode(ctx: Ctx, s: ShareRow | undefined): NodeRow {
   if (!s || s.revoked_at !== null || (s.expires_at !== null && s.expires_at <= Date.now())) throw notFound();
   const node = one<NodeRow>(ctx.db, 'SELECT * FROM nodes WHERE id = ? AND deleted_at IS NULL', s.node_id);
   if (!node) throw notFound();
@@ -147,11 +151,29 @@ export async function openShare(ctx: Ctx, token: string, password?: string): Pro
     if (!p || p.deleted_at !== null) throw notFound();
     cur = p.parent_id;
   }
-  if (s.password_hash) {
-    if (!password) throw new AppError(401, 'password_required', 'Password required');
-    if (!(await verifyPassword(password, s.password_hash))) throw new AppError(401, 'wrong_password', 'Wrong password');
-  }
   return node;
+}
+
+/** Like openShare, but also returns the share's id (so an integration can re-check the link later without the password). */
+export async function openShareDetailed(ctx: Ctx, token: string, password?: string): Promise<{ node: NodeRow; shareId: string }> {
+  const s = one<ShareRow>(ctx.db, 'SELECT * FROM share_links WHERE token_hash = ?', sha256(token));
+  const node = liveShareNode(ctx, s);
+  if (s!.password_hash) {
+    if (!password) throw new AppError(401, 'password_required', 'Password required');
+    if (!(await verifyPassword(password, s!.password_hash))) throw new AppError(401, 'wrong_password', 'Wrong password');
+  }
+  return { node, shareId: s!.id };
+}
+
+/**
+ * Read a file through a share that was already authenticated earlier (password checked when the link was opened):
+ * revalidates that the link is still alive, that the file is inside it, and returns exactly `versionNo`.
+ */
+export function shareFileById(ctx: Ctx, shareId: string, nodeId: string, versionNo: number) {
+  const root = liveShareNode(ctx, one<ShareRow>(ctx.db, 'SELECT * FROM share_links WHERE id = ?', shareId));
+  const node = resolveSharedDescendant(ctx, root, nodeId);
+  const version = resolveVersion(ctx, node, versionNo);
+  return { node, version, open: (range?: ByteRange) => ctx.blobs.open(version.blob_hash, range) };
 }
 
 /** A node reachable through a share: the shared node itself or any live descendant. */

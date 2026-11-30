@@ -178,6 +178,8 @@ describe('editor configuration', () => {
     expect(v.canEdit).toBe(false);
     expect(v.config.editorConfig.callbackUrl).toBeUndefined();
     expect(v.config.document.permissions.edit).toBe(false);
+    expect(v.config.document.key).toBe(`${id}.1-ro`); // never joins a live editing session
+    expect((await openConfig(a, id)).config.document.key).toBe(`${id}.1`);
     expect((await openConfig(a, id, '?mode=view')).canEdit).toBe(false);
     const legacy = await a.upload('Old.doc', 'x', 'application/msword');
     expect((await openConfig(a, legacy)).canEdit).toBe(false);
@@ -198,6 +200,91 @@ describe('editor configuration', () => {
     expect((await a.req('GET', `/api/nodes/${big}/office-config`)).status).toBe(413);
     await a.req('DELETE', `/api/nodes/${id}`);
     expect((await a.req('GET', `/api/nodes/${id}/office-config`)).status).toBe(404);
+  });
+});
+
+describe('public share links', () => {
+  let n = 0;
+  async function shared(opts: { password?: string; folder?: boolean } = {}) {
+    const a = await signup('a@example.com');
+    const folder = (await a.json('POST', `/api/nodes/${a.rootId}/folders`, { name: `Pub${++n}` })).node.id as string;
+    const id = await a.upload('Report.docx', 'public v1', DOCX, folder);
+    const target = opts.folder === false ? id : folder;
+    const { token } = await a.json('POST', `/api/nodes/${target}/shares`, opts.password ? { password: opts.password } : {});
+    const shareId = (await a.json('GET', `/api/nodes/${target}/shares`)).shares[0].id as string;
+    return { a, id, folder, token: token as string, shareId };
+  }
+  const cfgFor = (token: string, id: string, pw?: string) =>
+    app.request(`/api/s/${token}/nodes/${id}/office-config?lang=en`, { headers: pw ? { 'x-share-password': pw } : {} });
+
+  it('advertises office support on the public providers endpoint (the login-free page needs it)', async () => {
+    const res = await (await app.request('/api/auth/providers')).json();
+    expect(res.features.office.edit).toContain('docx');
+  });
+
+  it('gives a link holder a signed, view-only configuration and lets Document Server read exactly that file', async () => {
+    const { a, id, token } = await shared();
+    const res = await cfgFor(token, id);
+    expect(res.status).toBe(200);
+    const r = await res.json();
+    expect(r.canEdit).toBe(false);
+    const { token: jwt, ...rest } = r.config;
+    expect(verifyJwt(jwt, SECRET)).toEqual(rest);
+    expect(rest).toMatchObject({ documentType: 'word', document: { key: `${id}.1-ro`, permissions: { edit: false } }, editorConfig: { mode: 'view', user: { id: 'public' } } });
+    expect(rest.editorConfig.callbackUrl).toBeUndefined(); // nothing can ever be saved from a public link
+    const url = new URL(rest.document.url);
+    const file = await app.request(url.pathname + url.search);
+    expect(file.status).toBe(200);
+    expect(await file.text()).toBe('public v1');
+    // a newer upload does not change what this session was opened on
+    await a.upload('Report.docx', 'public v2!', DOCX, (await a.json('GET', `/api/nodes/${id}`)).node.parentId);
+    expect(await (await app.request(url.pathname + url.search)).text()).toBe('public v1');
+  });
+
+  it('works for a link to a single file, and refuses files outside the shared folder', async () => {
+    const one = await shared({ folder: false });
+    expect((await cfgFor(one.token, one.id)).status).toBe(200);
+    const { a, token } = await shared();
+    const outside = await a.upload('Outside.docx', 'secret', DOCX); // in the root, not in the shared folder
+    expect((await cfgFor(token, outside)).status).toBe(404);
+    expect((await cfgFor('no-such-token', outside)).status).toBe(404);
+  });
+
+  it('enforces the link password, and rate-limits wrong guesses', async () => {
+    const { id, token } = await shared({ password: 'letmein' });
+    expect((await cfgFor(token, id)).status).toBe(401);
+    expect((await cfgFor(token, id, 'wrong')).status).toBe(401);
+    expect((await cfgFor(token, id, 'letmein')).status).toBe(200);
+    ctx.limits.shareFailIp = new RateLimiter({ max: 2, windowMs: 60_000 });
+    await cfgFor(token, id, 'bad1');
+    await cfgFor(token, id, 'bad2');
+    expect((await cfgFor(token, id, 'letmein')).status).toBe(429);
+  });
+
+  it('stops serving the file as soon as the link is revoked or expires, even to a session already open', async () => {
+    const { a, id, token, shareId } = await shared();
+    const url = new URL((await (await cfgFor(token, id)).json()).config.document.url);
+    expect((await app.request(url.pathname + url.search)).status).toBe(200);
+    await a.req('DELETE', `/api/shares/${shareId}`);
+    expect((await app.request(url.pathname + url.search)).status).toBe(404);
+    expect((await cfgFor(token, id)).status).toBe(404);
+
+    const second = await shared();
+    const u2 = new URL((await (await cfgFor(second.token, second.id)).json()).config.document.url);
+    ctx.db.prepare('UPDATE share_links SET expires_at = 1 WHERE id = ?').run(second.shareId);
+    expect((await app.request(u2.pathname + u2.search)).status).toBe(404);
+  });
+
+  it('a public-link token cannot be used as a normal file token, nor vice versa', async () => {
+    const { a, id, token } = await shared();
+    const pub = new URL((await (await cfgFor(token, id)).json()).config.document.url).searchParams.get('t')!;
+    const user = new URL((await openConfig(a, id)).config.document.url).searchParams.get('t')!;
+    expect((await app.request(`/api/onlyoffice/callback?t=${pub}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(403);
+    expect((await app.request(`/api/onlyoffice/file?t=${user}`)).status).toBe(200);
+    expect((await app.request(`/api/onlyoffice/file?t=${pub}`)).status).toBe(200);
+    // forged: claims a share id that does not exist
+    const forged = signJwt({ k: 'sfile', s: 'nope', n: id, v: 1, u: 'public' }, SECRET);
+    expect((await app.request(`/api/onlyoffice/file?t=${forged}`)).status).toBe(403);
   });
 });
 

@@ -78,7 +78,11 @@ open or save arbitrary URLs.**
 
 ### Not supported / limitations
 
-- **Public share links** are not wired to the office editor (view or edit); sign in to open Office files.
+- **Public share links are view-only** (a *View* button on the shared page). Nobody can edit or save through a link. The signed
+  configuration is issued only after the link (and its password, if any) is verified, and the file endpoint re-checks on every
+  request that the link is still valid (not revoked or expired) and that the file lies inside the shared item.
+- **Read-only sessions never join a live editing session:** viewers and link holders get their own document key (`…-ro`), so they
+  only ever see saved versions, never an editor's unsaved changes.
 - The recovery area only holds edits that **reached** `fs`. If Document Server itself could not deliver them, they stay
   in its own cache: ask whoever runs it to check its logs.
 - Legacy formats (`.doc .xls .ppt .rtf`) and **PDF are view-only**: saving them back would need a format
@@ -121,7 +125,8 @@ fs ──▶ Document Server        downloads the edited file            (FS_ONL
    there is **one** new version.
 6. While a session is open, upload a new version of the same file from the file list, then close the document:
    a *conflict copy* appears and your upload is untouched.
-7. As a *viewer*: the file opens read-only and cannot be changed.
+7. As a *viewer* (and via a public share link): the file opens read-only and cannot be changed, and does not show an editor's
+   unsaved changes while a session is open. Revoke the link while it is open: reloading the viewer fails.
 8. Set a tiny quota for the editing user and repeat step 4: no version is created, the `fs` log says the edit was kept
    in the recovery area, and *Unsaved edits* appears in the sidebar. Restore the quota and press *Save now*.
 9. Wrong `JWT_SECRET` on one side: opening or saving must fail (that's the protection working).

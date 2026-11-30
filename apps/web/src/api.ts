@@ -48,6 +48,7 @@ export interface AuthProviders {
   local: boolean;
   registration: boolean;
   providers: Array<{ id: string; type: 'oidc' | 'ldap'; label: string }>;
+  features?: Features;
 }
 export interface RecoveryEntry {
   id: string;
@@ -209,6 +210,13 @@ export const api = {
     request<{ token: string; user: User }>('POST', '/api/auth/ldap/login', { username, password }, { auth: false }),
   ssoExchange: (code: string) => request<{ token: string; user: User }>('POST', '/api/auth/sso/exchange', { code }, { auth: false }),
   me: () => request<{ user: User; storage: Storage; features: Features }>('GET', '/api/me'),
+  publicOfficeConfig: (token: string, id: string, pw: string | undefined, lang: string) =>
+    request<{ documentServerUrl: string; canEdit: boolean; config: Record<string, unknown> }>(
+      'GET',
+      `/api/s/${enc(token)}/nodes/${id}/office-config?lang=${encodeURIComponent(lang)}`,
+      undefined,
+      { auth: false, headers: pw ? { 'x-share-password': pw } : {} },
+    ),
   officeConfig: (id: string, mode: 'edit' | 'view', lang: string) =>
     request<{ documentServerUrl: string; canEdit: boolean; config: Record<string, unknown> }>(
       'GET',
