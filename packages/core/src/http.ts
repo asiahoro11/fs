@@ -310,7 +310,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     await next();
   });
 
-  app.get('/api/me', (c) => c.json({ user: c.get('user'), storage: quota.storageInfo(ctx, c.get('user').id) }));
+  app.get('/api/me', (c) => c.json({ user: c.get('user'), storage: quota.storageInfo(ctx, c.get('user').id), features: ctx.features }));
   app.post('/api/auth/logout', (c) => {
     logout(ctx, c.get('token'));
     return c.body(null, 204);

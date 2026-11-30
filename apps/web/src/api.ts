@@ -1,3 +1,4 @@
+import type { Features } from './editors';
 import type { PauseControl } from './pause';
 
 export type Role = 'viewer' | 'editor' | 'owner';
@@ -187,7 +188,12 @@ export const api = {
   ldapLogin: (username: string, password: string) =>
     request<{ token: string; user: User }>('POST', '/api/auth/ldap/login', { username, password }, { auth: false }),
   ssoExchange: (code: string) => request<{ token: string; user: User }>('POST', '/api/auth/sso/exchange', { code }, { auth: false }),
-  me: () => request<{ user: User; storage: Storage }>('GET', '/api/me'),
+  me: () => request<{ user: User; storage: Storage; features: Features }>('GET', '/api/me'),
+  officeConfig: (id: string, mode: 'edit' | 'view', lang: string) =>
+    request<{ documentServerUrl: string; canEdit: boolean; config: Record<string, unknown> }>(
+      'GET',
+      `/api/nodes/${id}/office-config?mode=${mode}&lang=${encodeURIComponent(lang)}`,
+    ),
 
   node: (id: string) => request<{ node: NodeDto }>('GET', `/api/nodes/${id}`),
   ensureFolder: (parentId: string, path: string[]) =>

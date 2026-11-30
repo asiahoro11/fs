@@ -7,6 +7,7 @@ import { collectDropped, fromFolderInput } from './dropped';
 import { useUploads, type UploadEntry } from './uploads';
 import { ConfirmDialog, Icon, IconButton, Modal, NameDialog, useToast } from './ui';
 import { editorFor } from './editors';
+import { useFeatures } from './features';
 import { ShareDialog } from './ShareDialog';
 import { VersionsDialog } from './VersionsDialog';
 
@@ -146,6 +147,8 @@ export function NodeTable({
 /** Opens the online editor (read-only for viewers). */
 function EditButton({ n }: { n: NodeDto }) {
   const { t } = useT();
+  const features = useFeatures();
+  if (!editorFor(n, features)) return null;
   const canWrite = n.role === 'editor' || n.role === 'owner';
   return <IconButton icon="code" label={`${canWrite ? t('edit') : t('view')}: ${n.name}`} onClick={() => navigate(`/edit/${n.id}`)} />;
 }
@@ -418,7 +421,7 @@ export function FolderView({ user, folderId }: { user: User; folderId: string | 
             <>
               {n.type === 'file' && (
                 <>
-                  {editorFor(n) && <EditButton n={n} />}
+                  <EditButton n={n} />
                   <IconButton icon="download" label={`${t('download')}: ${n.name}`} onClick={() => downloadNode(n.id).catch((e) => toast(err(e), 'error'))} />
                   <IconButton icon="history" label={`${t('versions')}: ${n.name}`} onClick={() => setDialog({ kind: 'versions', node: n })} />
                 </>
@@ -692,7 +695,7 @@ export function SharedView() {
           actions={(n) =>
             n.type === 'file' && (
               <>
-                {editorFor(n) && <EditButton n={n} />}
+                <EditButton n={n} />
                 <IconButton icon="download" label={`${t('download')}: ${n.name}`} onClick={() => downloadNode(n.id).catch((e) => toast(err(e), 'error'))} />
                 <IconButton icon="history" label={`${t('versions')}: ${n.name}`} onClick={() => setDialog({ kind: 'versions', node: n })} />
               </>

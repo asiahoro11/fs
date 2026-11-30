@@ -1,8 +1,8 @@
-# OnlyOffice Docs (Document Server), Community Edition — REFERENCE ONLY.
+# OnlyOffice Docs (Document Server), Community Edition — reference setup for the fs integration.
 #
-# fs does not talk to it yet (see ../ONLYOFFICE.md). Use this to stand up a Document Server so you
-# can verify your network, TLS and JWT setup *before* an integration is wired in, or to try it
-# standalone at http://localhost:8080/welcome.
+# fs talks to it when FS_ONLYOFFICE_URL / FS_ONLYOFFICE_JWT_SECRET are set (see ../ONLYOFFICE.md, which
+# also lists what is and is not verified). Use the SAME secret on both sides. You can also open it
+# standalone at http://localhost:8080/welcome to check your network and TLS setup first.
 #
 #   cp .env.example .env        # then edit .env: set a long random JWT secret
 #   docker compose up -d

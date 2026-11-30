@@ -1,102 +1,126 @@
-# OnlyOffice (Word / Excel / PowerPoint editing) — deployment guide
+# OnlyOffice (Word / Excel / PowerPoint editing)
 
-> **Status: deployment reference only. `fs` does not integrate with OnlyOffice yet.**
-> What exists today is the built-in **text editor** (`/edit/:id`: txt, md, json, code, … with
-> version-conflict detection). This page is for operators who want to prepare an OnlyOffice
-> Document Server for the integration, and lists what to decide and verify first. Nothing here was
-> tested against a live Document Server by the authors — **verify each step on your own setup**,
-> and check the official docs for your version (settings and defaults change between releases).
+`@fs/onlyoffice` lets people open and edit **.docx .xlsx .pptx .odt .ods .odp** in the browser with
+[OnlyOffice Docs](https://www.onlyoffice.com/docs) (several people at once), and view `.doc .xls .ppt .rtf .pdf`.
+Text, Markdown, CSV and source code keep using the built-in text editor.
 
-## When to choose it
+> **Status — read before relying on it.** The integration is covered by automated tests that run against a
+> *simulated* Document Server (real HTTP, real JWT checks), and the whole chain — open, signed config, file
+> download, save callback, new version — was clicked through in a browser against that simulation. It has
+> **not** been run against a real OnlyOffice Document Server by the authors (none was available).
+> Facts below about Document Server's own behaviour come from its public documentation and are marked
+> *verify* where they matter. Use the checklist at the end on your own deployment.
 
-| You need | Use |
-|---|---|
-| Edit text, Markdown, config, code | the built-in editor (nothing to deploy) |
-| Edit `.docx` `.xlsx` `.pptx` (and view PDF) in the browser, several people at once | OnlyOffice Docs |
+## What you need
 
-## What you are signing up for
+- A running **Document Server** you operate (Docker image `onlyoffice/documentserver`; a reference compose file is
+  in [`docs/onlyoffice/`](onlyoffice/docker-compose.yml)).
+- HTTPS for both `fs` and Document Server in production (browsers block mixed content).
+- A shared **JWT secret** (at least 32 random characters) configured identically on both sides.
 
-- **A second service.** Document Server is a heavy stack (its own web server, PostgreSQL, RabbitMQ,
-  Redis). Plan for **at least 4 GB RAM and 2 CPU cores** for it alone (check the vendor's current
-  system requirements) and its own backups/updates.
-- **Licensing.** The Community Edition is AGPL-3.0 (compatible with this project), but it limits the
-  number of simultaneous editing connections (**20 at the time of writing — confirm the current
-  figure with the vendor**). More than that needs a commercial edition. Review the license before
-  you offer the service to others.
-- **Your data lives in two places.** Documents being edited are copied into Document Server's cache
-  (the `Data` volume above). Revoking someone's access in `fs` does not instantly purge an open
-  editing session there; back up and encrypt that volume like the blob store.
+## Configure `fs`
+
+| env | required | |
+|---|---|---|
+| `FS_ONLYOFFICE_URL` | yes | Document Server's URL **as the browser reaches it**, e.g. `https://office.example.com`. Setting it turns the integration on. |
+| `FS_ONLYOFFICE_JWT_SECRET` (or `_FILE`) | yes | The shared secret, ≥ 32 characters. Never reuse another secret. |
+| `FS_PUBLIC_URL` | yes | `fs`'s URL **as Document Server reaches it** (it downloads files and posts saves here), e.g. `https://files.example.com`. |
+| `FS_ONLYOFFICE_FS_URL` | no | Overrides the above when Document Server must use a different address (e.g. `http://host.docker.internal:3000`). |
+| `FS_ONLYOFFICE_INTERNAL_URL` | no | How **`fs` reaches Document Server** to fetch saved files, when that differs from the public URL (e.g. `http://documentserver`). Defaults to `FS_ONLYOFFICE_URL`. |
+| `FS_ONLYOFFICE_MAX_MB` | no | Largest document opened or saved (default 100). |
+| `FS_ONLYOFFICE_JWT_HEADER` | no | Header Document Server puts its JWT in (default `Authorization`). Must match its `JWT_HEADER`. |
+| `FS_ONLYOFFICE_ALLOW_INSECURE_HTTP` | no | Allows `http://` URLs. Local testing only. |
+
+A wrong or insecure setting stops the server at startup with a message. Without `FS_ONLYOFFICE_URL`
+nothing changes (the edit button just isn't offered for Office files).
+
+On Document Server set `JWT_ENABLED=true`, the same `JWT_SECRET`, `JWT_HEADER=Authorization` and
+`JWT_IN_BODY=true` (the compose example does). **Without JWT anyone who can reach Document Server could make it
+open or save arbitrary URLs.**
+
+## How it works
+
+1. The web app asks `GET /api/nodes/:id/office-config` (needs at least *viewer* on the file). The server returns the
+   editor configuration **signed with the shared secret**: `document.key = <fileId>.<versionNumber>`, a download URL
+   and — only for people who may edit — a callback URL. Viewers and legacy formats get view-only.
+2. The page loads Document Server's `api.js` and starts the editor. People who open the same version share
+   the same key, so they co-edit.
+3. Document Server downloads the file from `fs` through a **10-minute, single-file, single-user signed link**
+   pinned to the version in the key (so a newer upload never changes what an open session started from).
+4. When the **last person closes the document**, Document Server calls back with status 2 and the edited file.
+   `fs` stores it as **one new version** ("Edited online (OnlyOffice)"), which changes the key for the next session.
+   Auto-saves inside a session stay in Document Server and do not create versions; force-save (status 6) is
+   ignored, so history does not fill with intermediate versions.
+
+### Security properties (enforced in code, covered by tests)
+
+- Two independent credentials on every server-to-server call: **our own signed link** (scoped to one file and one
+  user, derived key so Document Server's JWTs can't be replayed as ours) **and Document Server's JWT**. Only HS256 is
+  accepted; only the *signed* fields of a callback are trusted.
+- **No SSRF:** the callback carries a download URL, but `fs` keeps only its *path* (and only under
+  `/cache/files/`), and fetches it from the address *you* configured. It never contacts a host named in a
+  callback. Redirects are refused, downloads are time- and size-limited.
+- Saves go through the normal upload path: **permissions are re-checked at save time** (the last editor named in
+  the session is credited if they may still edit, else the person who opened it), **quota and the version-retention
+  policy apply**, and a disabled account cannot save.
+- **No silent overwrite.** If someone else saved another version while the session was open (e.g. by uploading),
+  the edits are kept as a *conflict copy* next to the file — `Report (conflict 2026-11-30 22.15).docx` — and the
+  newer version is left alone. A retried callback is idempotent (identical content is a no-op).
+- If a save cannot be completed (quota exceeded, file trashed, permission removed, Document Server unreachable) the
+  callback answers an error so Document Server keeps the edits and retries instead of dropping them.
+
+### Not supported / limitations
+
+- **Public share links** are not wired to the office editor (view or edit); sign in to open Office files.
+- No in-app **recovery UI** for edits Document Server still holds after a failed save: ask whoever runs
+  Document Server to check its logs; fixing the cause (e.g. free quota) lets its retries succeed.
+- Legacy formats (`.doc .xls .ppt .rtf`) and **PDF are view-only**: saving them back would need a format
+  conversion. Convert them in the editor (Save as) and upload the result.
+- Co-editing connections are capped by Document Server's own license (Community Edition: **20 simultaneous
+  connections at the time of writing — verify**), and it needs real resources (**≥ 4 GB RAM** — verify the
+  vendor's current requirements).
+- Edits live in Document Server's cache until the session ends: back up and monitor its `Data` volume.
+- If a session's *first* opener loses edit rights, saves for that session are credited to a remaining editor
+  or refused if nobody may edit (see above).
 
 ## Network and TLS (the part that most often breaks)
 
-Both directions must work:
-
 ```
-browser ──▶ Document Server   loads the editor (public URL, WebSocket)
-Document Server ──▶ fs        downloads the file and posts save callbacks (server-to-server)
-fs ──▶ (nothing)              fs only hands the browser a signed editor config
+browser ──▶ Document Server   loads the editor and talks WebSocket (FS_ONLYOFFICE_URL)
+Document Server ──▶ fs        downloads the file, posts the save   (FS_PUBLIC_URL / FS_ONLYOFFICE_FS_URL)
+fs ──▶ Document Server        downloads the edited file            (FS_ONLYOFFICE_INTERNAL_URL)
 ```
 
-1. **Same scheme.** If `fs` is served over HTTPS, Document Server must be HTTPS too, or browsers
-   block the editor as mixed content. Terminate TLS on a reverse proxy in front of both.
-2. **Reverse proxy must pass WebSockets** (`Upgrade` / `Connection` headers) and allow large bodies
-   and long timeouts for Document Server.
-3. **Document Server must reach `fs` by the URL `fs` gives it** (not `localhost` from inside a
-   container). Recent Document Server versions refuse to fetch from private/loopback addresses by
-   default; if `fs` is on the same private network you must explicitly allow it in Document
-   Server's configuration (look for the "request filtering" / private IP setting in its docs for
-   your version). Only loosen this if both services are on a network you control.
-4. Do not expose Document Server's other ports (e.g. its database or message queue) at all.
-
-## Security checklist
-
-- **JWT must be on** (`JWT_ENABLED=true`) with a long random `JWT_SECRET`, identical on both sides.
-  Without it anyone who can reach Document Server can open or save arbitrary URLs.
-- **Never put a login token in a URL** given to Document Server. The integration must issue
-  short-lived, single-purpose tokens scoped to one file, one user and one mode (view/edit) — like
-  the existing 60 s download links, not the session token.
-- **Pin the image version**, read release notes, and update regularly: Document Server parses
-  untrusted Office files, which is a large attack surface. Keep it off the public internet unless
-  you need external users.
-- Put `fs` and Document Server on separate origins (sub-domains) so the editor cannot read `fs`'s
-  storage; note `fs` serves downloads with a restrictive `Content-Security-Policy`, so the editor is
-  embedded via Document Server's own origin, not via file URLs.
-- Store the JWT secret in a secret manager or an env file outside git (see `.env.example`).
-
-## How the integration is intended to work (design notes)
-
-These constrain a future implementation; they are not implemented.
-
-- **One session → one version.** Document Server calls back with the edited file when the last
-  editor closes (and on optional force-saves). Each callback must create **one** new `fs` version,
-  or history explodes. The `document.key` must change whenever the stored content changes (e.g.
-  `<nodeId>-<versionNo>`), or Document Server serves stale cache.
-- **Conflict safety.** The callback saves with the same optimistic check the text editor uses
-  (`expect: {nodeId, version}`): if someone else saved a newer version, the callback must not
-  overwrite it silently.
-- **Quota and retention apply.** A callback is an upload: it can fail with `507 quota_exceeded`;
-  it must report the failure to Document Server (a non-zero `error` in the response) instead of
-  pretending to succeed, otherwise users lose edits.
-- **Permissions map to modes.** `viewer` → `view`, `editor`/`owner` → `edit`. Share-link (public)
-  access would be view-only.
-- Opening a file picks its editor in one place, `apps/web/src/editors.ts` (`editorFor`).
+1. **Same scheme.** If `fs` is HTTPS, Document Server must be HTTPS too. Put both behind a TLS reverse proxy.
+2. The proxy must pass **WebSockets** (`Upgrade`/`Connection`) and allow large bodies and long timeouts.
+3. **Document Server must be able to reach `fs`'s URL from inside its container** — `localhost` there is the container
+   itself. Recent Document Server versions refuse private/loopback addresses by default; if `fs` is on the same
+   private network you must allow it in Document Server's configuration (its "request filtering" / private-IP setting
+   — *verify* in the docs for your version). Loosen it only on a network you control.
+4. The Document Server address inside the callback may be an internal hostname; that is fine — `fs` ignores the host
+   and uses `FS_ONLYOFFICE_INTERNAL_URL`, so set that to what `fs` can really reach.
+5. Don't publish Document Server's other ports (database, message queue).
+6. If you serve `fs` with a `Content-Security-Policy`, allow the Document Server origin in `script-src`,
+   `frame-src` and `connect-src`.
 
 ## Verify your deployment (before relying on it)
 
-1. `docker compose up -d` in `docs/onlyoffice/`, then `curl http://localhost:8080/healthcheck`
-   returns `true`; `http://localhost:8080/welcome` shows the welcome page.
-2. Through your real reverse proxy/TLS: the welcome page loads over HTTPS and the browser console
-   shows **no mixed-content or WebSocket errors**.
-3. From the Document Server container, `fs`'s public URL is reachable
-   (`docker compose exec documentserver curl -sI https://<your-fs>/healthz`).
-4. A request with a **wrong JWT is rejected** and one with the right secret is accepted.
-5. Open a large (tens of MB) document and edit with two browsers at once; confirm they see each
-   other's changes.
-6. Restart the container mid-edit; confirm nothing is lost on reconnect.
-7. Check disk use of the `Data` volume after a day of use and that you have backups of it.
+1. `docker compose up -d` in `docs/onlyoffice/`; `curl http://localhost:8080/healthcheck` returns `true`.
+2. Start `fs` with the variables above: the log says `OnlyOffice integration enabled`.
+3. Upload a `.docx`, click *Edit*: the editor appears; the browser console shows no mixed-content or WebSocket errors.
+4. Type something, **close the document**, wait a few seconds: the file gains a new version
+   (*Versions* → "Edited online (OnlyOffice)") with your text. Check the `fs` log for `[onlyoffice]` errors.
+5. Open the same file in **two browsers** (two users): each sees the other's cursor and edits; after both close,
+   there is **one** new version.
+6. While a session is open, upload a new version of the same file from the file list, then close the document:
+   a *conflict copy* appears and your upload is untouched.
+7. As a *viewer*: the file opens read-only and cannot be changed.
+8. Set a tiny quota for the editing user and repeat step 4: nothing is saved, the `fs` log shows the
+   quota error, and the document stays open in Document Server's cache (restore quota and retry).
+9. Wrong `JWT_SECRET` on one side: opening or saving must fail (that's the protection working).
+10. Restart Document Server mid-edit and confirm nothing is lost on reconnect; check disk use of its `Data` volume.
 
 ## Alternatives
 
 If you only need occasional edits, download → edit locally → upload creates a new version already.
-Collabora Online (WOPI) is the other self-hosted option; it needs the same two-way connectivity
-and similar care.
+Collabora Online (WOPI) is the other self-hosted option; it is not integrated.

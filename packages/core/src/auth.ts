@@ -138,6 +138,12 @@ export function authenticate(ctx: Ctx, token: string): User | null {
   return row && row.disabled_at === null ? toUser(ctx, row) : null;
 }
 
+/** A user by id, or null if they do not exist or are disabled. For token-authenticated integrations. */
+export function userById(ctx: Ctx, id: string): User | null {
+  const row = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id);
+  return row && row.disabled_at === null ? toUser(ctx, row) : null;
+}
+
 export function logout(ctx: Ctx, token: string): void {
   run(ctx.db, 'DELETE FROM sessions WHERE token_hash = ?', sha256(token));
 }

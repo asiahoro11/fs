@@ -345,7 +345,16 @@ export async function uploadFile(
       // rejected blob leaves nothing behind.
       assertBlobFits(ctx, authz().owner_id, staged);
       await staged.commit();
-      return tx(ctx.db, () => {
+      try {
+        return recordUpload();
+      } catch (err) {
+        // The bytes are already in the store but no version will reference them (e.g. 409 conflict):
+        // remove them now, or nothing ever would, since garbage collection works from database rows.
+        if (!one(ctx.db, 'SELECT 1 FROM blobs WHERE hash = ?', staged.hash)) await ctx.blobs.remove(staged.hash);
+        throw err;
+      }
+      function recordUpload() {
+        return tx(ctx.db, () => {
         // Re-check inside the transaction: permissions may have changed while streaming.
         const parentNow = authz();
         const existing = one<NodeRow>(
@@ -383,7 +392,8 @@ export async function uploadFile(
         );
         addVersion(ctx, one<NodeRow>(ctx.db, 'SELECT * FROM nodes WHERE id = ?', id)!, staged, mime, user.id, comment, null);
         return { nodeId: id, unchanged: false };
-      });
+        });
+      }
     });
     const node = nodeDtoById(ctx, result.nodeId, effectiveRole(ctx, user.id, result.nodeId));
     if (!result.unchanged) {

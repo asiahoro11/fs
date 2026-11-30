@@ -19,6 +19,22 @@ describe('editorFor', () => {
   });
 });
 
+describe('editorFor with the office editor enabled', () => {
+  const features = { office: { edit: ['docx', 'xlsx', 'pptx', 'odt'], view: ['doc', 'pdf'] } };
+  it('routes office formats to the office editor, only when the server offers it', () => {
+    expect(editorFor(f('a.docx', null, 50_000_000), features)).toBe('office'); // textarea size limit does not apply
+    expect(editorFor(f('Old.DOC'), features)).toBe('office');
+    expect(editorFor(f('a.pdf'), features)).toBe('office');
+    expect(editorFor(f('a.docx'))).toBeNull(); // OnlyOffice not configured
+    expect(editorFor(f('a.docx'), {})).toBeNull();
+  });
+  it('keeps text files on the built-in editor and still ignores unrelated binaries', () => {
+    expect(editorFor(f('notes.md'), features)).toBe('text');
+    expect(editorFor(f('a.png', 'image/png'), features)).toBeNull();
+    expect(editorFor({ type: 'folder', name: 'x.docx', mime: null, size: null }, features)).toBeNull();
+  });
+});
+
 describe('decodeText', () => {
   const buf = (b: number[]) => new Uint8Array(b).buffer;
   it('decodes UTF-8 including CJK', () => {

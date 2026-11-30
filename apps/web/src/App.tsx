@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, hasToken, setToken, setUnauthorizedHandler, type Storage, type User } from './api';
 import { AdminView } from './AdminView';
 import { EditorView } from './EditorView';
+import type { Features } from './editors';
+import { FeaturesProvider } from './features';
 import { GroupsView } from './GroupsView';
 import { FolderView, SharedView, TrashView } from './Files';
 import { useT } from './i18n';
@@ -24,6 +26,15 @@ export function App() {
   });
   const [ssoError, setSsoError] = useState<string | undefined>(sso.error);
   const [checking, setChecking] = useState(hasToken() || !!sso.code);
+  // What the server offers (e.g. the office editor). Routes wait for it, so /edit/:id picks the right editor.
+  const [features, setFeatures] = useState<Features | null>(null);
+  useEffect(() => {
+    if (!user) return setFeatures(null);
+    api
+      .me()
+      .then((r) => setFeatures(r.features ?? {}))
+      .catch(() => setFeatures({}));
+  }, [user]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -50,8 +61,10 @@ export function App() {
   if (route.page === 'public') return <PublicShare token={route.token} />;
   if (checking) return null;
   if (!user) return <Login onLogin={setUser} initialError={ssoError} />;
+  if (!features) return null;
 
   return (
+    <FeaturesProvider value={features}>
     <UploadProvider>
       <Shell
         user={user}
@@ -70,6 +83,7 @@ export function App() {
         {route.page === 'edit' && <EditorView key={route.id} id={route.id} />}
       </Shell>
     </UploadProvider>
+    </FeaturesProvider>
   );
 }
 

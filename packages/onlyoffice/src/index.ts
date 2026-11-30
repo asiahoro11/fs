@@ -1,0 +1,238 @@
+import { createHmac } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { Context, Hono } from 'hono';
+import { AppError, atLeast, auth, clientIp, effectiveRole, files, type Ctx, type Env, type Plugin, type User } from '@fs/core';
+import { officeConfigFromEnv, type OfficeConfig } from './config';
+import { OFFICE_EDIT_EXTENSIONS, OFFICE_VIEW_EXTENSIONS, extensionOf, officeFormat } from './formats';
+import { signJwt, verifyJwt } from './jwt';
+
+export { officeConfigFromEnv, type OfficeConfig } from './config';
+export { signJwt, verifyJwt } from './jwt';
+export { officeFormat } from './formats';
+
+const FILE_TOKEN_TTL_S = 10 * 60;
+/** A callback URL is fixed for the whole editing session, which can last hours. */
+const CALLBACK_TOKEN_TTL_S = 24 * 3600;
+/** Where Document Server keeps files it hands back; nothing else is ever fetched. */
+const CACHE_PATH = '/cache/files/';
+
+// Document Server callback statuses we act on (https://api.onlyoffice.com/docs/docs-api/usage-api/callback-handler/)
+const STATUS_READY_TO_SAVE = 2;
+
+const ok = (c: Context) => c.json({ error: 0 });
+const refuse = (c: Context, status: 400 | 403 = 403) => c.json({ error: 1 }, status);
+
+/**
+ * OnlyOffice Docs integration: opens .docx/.xlsx/.pptx/.odt/.ods/.odp (and views legacy formats / PDF)
+ * in the browser and saves edits back as ONE new version per editing session.
+ *
+ * Two independent credentials protect the two server-to-server calls Document Server makes:
+ *  - our own short-lived signed token in the URL (scoped to one file, one user, one purpose), and
+ *  - Document Server's JWT (signed with the shared secret) on the request itself.
+ */
+export function officePlugin(cfg: OfficeConfig): Plugin {
+  // Our access tokens use a key derived from the shared secret, so a JWT issued for the editor config or
+  // by Document Server can never be replayed as one of ours (and vice versa).
+  const tokenSecret = createHmac('sha256', cfg.jwtSecret).update('fs-onlyoffice-access-token-v1').digest('hex');
+  const mint = (claims: Record<string, unknown>, ttlS: number) =>
+    signJwt({ ...claims, exp: Math.floor(Date.now() / 1000) + ttlS }, tokenSecret);
+  const readToken = (c: Context, kind: 'file' | 'cb') => {
+    const claims = verifyJwt(c.req.query('t') ?? '', tokenSecret);
+    return claims && claims.k === kind && typeof claims.n === 'string' && typeof claims.u === 'string' ? claims : null;
+  };
+
+  /** Document Server's JWT: in the configured header, or in the body's `token` field. Returns the signed data. */
+  const readDocumentServerData = (c: Context, body: Record<string, unknown>): Record<string, unknown> | null => {
+    const header = c.req.header(cfg.jwtHeader);
+    const raw = header ? header.replace(/^Bearer\s+/i, '') : typeof body.token === 'string' ? body.token : '';
+    const claims = raw ? verifyJwt(raw, cfg.jwtSecret) : null;
+    if (!claims) return null;
+    // Header mode wraps the body as {payload: …}; body mode signs the body itself. Trust ONLY signed fields.
+    const data = claims.payload && typeof claims.payload === 'object' ? (claims.payload as Record<string, unknown>) : claims;
+    return typeof data.key === 'string' && typeof data.status === 'number' ? data : null;
+  };
+
+  return {
+    name: 'onlyoffice',
+    setup(ctx: Ctx, app: Hono<Env>) {
+      // GET /api/nodes/:id/office-config — the signed editor configuration for the signed-in user.
+      app.get('/api/nodes/:id/office-config', (c) => {
+        const user = c.get('user');
+        const { node, version } = files.openDownload(ctx, user, c.req.param('id')); // 404 unless at least viewer
+        const fmt = officeFormat(node.name);
+        if (!fmt) throw new AppError(400, 'unsupported_type', 'This file type cannot be opened in the office editor');
+        if (version.size > cfg.maxBytes) throw new AppError(413, 'too_large', 'File too large for the office editor');
+        const canEdit = fmt.edit && c.req.query('mode') !== 'view' && atLeast(effectiveRole(ctx, user.id, node.id), 'editor');
+        const lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(c.req.query('lang') ?? '') ? c.req.query('lang')! : 'en';
+
+        const config: Record<string, unknown> = {
+          // Same key => same editing session: people opening the same version co-edit. A save creates the
+          // next version, which changes the key, so Document Server never serves a stale cached copy.
+          document: {
+            fileType: fmt.ext,
+            key: `${node.id}.${version.version_no}`,
+            title: node.name,
+            url: `${cfg.fsUrl}/api/onlyoffice/file?t=${mint({ k: 'file', n: node.id, v: version.version_no, u: user.id }, FILE_TOKEN_TTL_S)}`,
+            permissions: { edit: canEdit, comment: canEdit, review: canEdit, download: true, print: true, copy: true },
+          },
+          documentType: fmt.kind,
+          editorConfig: {
+            mode: canEdit ? 'edit' : 'view',
+            lang,
+            ...(canEdit ? { callbackUrl: `${cfg.fsUrl}/api/onlyoffice/callback?t=${mint({ k: 'cb', n: node.id, u: user.id }, CALLBACK_TOKEN_TTL_S)}` } : {}),
+            user: { id: user.id, name: user.name },
+            // Saving only when the session ends keeps history to one version per editing session.
+            customization: { forcesave: false },
+          },
+          width: '100%',
+          height: '100%',
+        };
+        config.token = signJwt(config, cfg.jwtSecret);
+        return c.json({ documentServerUrl: cfg.url, canEdit, config });
+      });
+    },
+
+    setupPublic(ctx: Ctx, app: Hono<Env>) {
+      ctx.features.office = { edit: OFFICE_EDIT_EXTENSIONS, view: OFFICE_VIEW_EXTENSIONS };
+
+      // GET /api/onlyoffice/file?t= — Document Server downloads the exact version the session was opened on.
+      app.get('/api/onlyoffice/file', (c) => {
+        const ip = clientIp(ctx, c);
+        ctx.limits.authFailIp.assert(ip);
+        const claims = readToken(c, 'file');
+        const user = claims ? auth.userById(ctx, String(claims.u)) : null;
+        if (!claims || !user || typeof claims.v !== 'number') {
+          ctx.limits.authFailIp.record(ip);
+          throw new AppError(403, 'forbidden', 'Invalid or expired link');
+        }
+        const { node, version, open } = files.openDownload(ctx, user, String(claims.n), claims.v);
+        return new Response(Readable.toWeb(open()) as ReadableStream, {
+          headers: {
+            'Content-Type': version.mime,
+            'Content-Length': String(version.size),
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(node.name)}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store',
+          },
+        });
+      });
+
+      // POST /api/onlyoffice/callback?t= — Document Server reports session status and hands back the edited file.
+      app.post('/api/onlyoffice/callback', async (c) => {
+        const ip = clientIp(ctx, c);
+        ctx.limits.authFailIp.assert(ip);
+        const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+        const claims = readToken(c, 'cb');
+        const data = body && typeof body === 'object' ? readDocumentServerData(c, body) : null;
+        if (!claims || !data) {
+          ctx.limits.authFailIp.record(ip);
+          return refuse(c, 403);
+        }
+        const dot = String(data.key).lastIndexOf('.');
+        const keyNode = String(data.key).slice(0, dot);
+        const keyVersion = Number(String(data.key).slice(dot + 1));
+        if (dot < 0 || keyNode !== claims.n || !Number.isInteger(keyVersion) || keyVersion < 1) return refuse(c, 400);
+
+        if (data.status !== STATUS_READY_TO_SAVE) {
+          // 1 editing / 4 closed unchanged / 6 force-save (we do not ask for those) are acknowledged;
+          // 3 and 7 mean Document Server itself failed to produce the file.
+          if (data.status === 3 || data.status === 7) console.error(`[onlyoffice] Document Server reported save error (status ${data.status}) for ${keyNode}`);
+          return ok(c);
+        }
+        try {
+          await saveEdited(ctx, cfg, { nodeId: keyNode, baseVersion: keyVersion, tokenUserId: String(claims.u), data });
+          return ok(c);
+        } catch (e) {
+          // A non-zero error makes Document Server retry and flag the failure instead of discarding the edits silently.
+          console.error('[onlyoffice] could not save edited document:', e instanceof AppError ? `${e.status} ${e.code}` : e);
+          return c.json({ error: 1 });
+        }
+      });
+    },
+  };
+}
+
+/** Download the edited file from Document Server and store it as a new version (or a conflict copy). */
+async function saveEdited(
+  ctx: Ctx,
+  cfg: OfficeConfig,
+  a: { nodeId: string; baseVersion: number; tokenUserId: string; data: Record<string, unknown> },
+): Promise<void> {
+  // The last editor is credited when they still may edit; otherwise the person whose session this is.
+  const editors = Array.isArray(a.data.users) ? a.data.users.map(String) : [];
+  const candidates = [editors.at(-1), a.tokenUserId].filter((x): x is string => !!x);
+  let actor: User | null = null;
+  for (const id of candidates) {
+    const u = auth.userById(ctx, id);
+    if (u && atLeast(effectiveRole(ctx, u.id, a.nodeId), 'editor')) {
+      actor = u;
+      break;
+    }
+  }
+  if (!actor) throw new AppError(403, 'forbidden', 'Nobody in this session may still edit the file');
+  const { node, version } = files.openDownload(ctx, actor, a.nodeId); // current state; 404 if trashed/deleted
+  if (node.parent_id === null) throw new AppError(400, 'not_a_file');
+
+  // Never fetch an arbitrary address: keep only the PATH from the callback and use OUR configured host.
+  let target: URL;
+  try {
+    const given = new URL(String(a.data.url));
+    if (!given.pathname.startsWith(CACHE_PATH)) throw new Error('unexpected path');
+    target = new URL(given.pathname + given.search, cfg.internalUrl);
+  } catch {
+    throw new AppError(400, 'invalid_url', 'Unusable download URL in callback');
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), 'fs-office-'));
+  const tmp = join(dir, 'edited');
+  try {
+    const res = await fetch(target, { redirect: 'error', signal: AbortSignal.timeout(120_000) });
+    if (!res.ok || !res.body) throw new AppError(502, 'download_failed', `Document Server answered ${res.status}`);
+    if (Number(res.headers.get('content-length') ?? 0) > cfg.maxBytes) throw new AppError(413, 'too_large', 'Edited file too large');
+    let size = 0;
+    const cap = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        size += chunk.length;
+        cb(size > cfg.maxBytes ? new AppError(413, 'too_large', 'Edited file too large') : null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(res.body as never), cap, createWriteStream(tmp, { mode: 0o600 }));
+
+    const mime = version.mime;
+    try {
+      await files.uploadFile(ctx, actor, node.parent_id, node.name, createReadStream(tmp), {
+        mime,
+        comment: 'Edited online (OnlyOffice)',
+        expect: { nodeId: node.id, version: a.baseVersion },
+      });
+    } catch (e) {
+      if (!(e instanceof AppError) || e.code !== 'version_conflict') throw e;
+      // Someone saved another version while this session was open. Do not overwrite theirs: keep the edits as a copy.
+      await files.uploadFile(ctx, actor, node.parent_id, conflictName(node.name), createReadStream(tmp), {
+        mime,
+        comment: `Conflict copy: edited online from version ${a.baseVersion} while version ${version.version_no} existed`,
+      });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** "Report.docx" -> "Report (conflict 2026-11-30 22.15).docx" */
+export function conflictName(name: string): string {
+  const ext = extensionOf(name);
+  const stem = ext ? name.slice(0, -(ext.length + 1)) : name;
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.');
+  return `${stem} (conflict ${stamp})${ext ? '.' + ext : ''}`;
+}
+
+/** Build the plugin from environment variables, or return undefined when OnlyOffice is not configured. */
+export function officePluginFromEnv(env: Record<string, string | undefined>): Plugin | undefined {
+  const cfg = officeConfigFromEnv(env);
+  return cfg ? officePlugin(cfg) : undefined;
+}

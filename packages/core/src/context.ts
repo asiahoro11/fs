@@ -91,6 +91,8 @@ export interface Ctx {
   events: Events;
   limits: ReturnType<typeof createLimiters>;
   authProviders: AuthProviderInfo[];
+  /** Optional capabilities plugins switch on (e.g. `office`); returned by GET /api/me so the web app can adapt. */
+  features: Record<string, unknown>;
 }
 
 export function createContext(config: Config, overrides: { blobs?: BlobStore } = {}): Ctx {
@@ -103,5 +105,6 @@ export function createContext(config: Config, overrides: { blobs?: BlobStore } =
     events: new Events(),
     limits: createLimiters(config.rateLimits),
     authProviders: [],
+    features: {},
   };
 }

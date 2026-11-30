@@ -8,6 +8,7 @@ export * as sharing from './sharing';
 export * as auth from './auth';
 export type { User, NodeRow, VersionRow } from './types';
 export type { Role } from './acl';
+export { requireRole, effectiveRole, atLeast } from './acl';
 export { openDb } from './db';
 export * as uploads from './uploads';
 export * as quota from './quota';

@@ -1,0 +1,381 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { RateLimiter, createApp, createContext, defaultConfig, type Ctx } from '@fs/core';
+import { officeConfigFromEnv, officePlugin, signJwt, verifyJwt, type OfficeConfig } from '../src';
+
+const SECRET = 's'.repeat(40);
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+/** A stand-in for Document Server: serves "edited files" from /cache/files/… and records every request. */
+let ds: Server;
+let dsBase: string;
+let dsReply: { status: number; body: Buffer | string } = { status: 200, body: 'edited bytes' };
+const dsHits: Array<{ url: string; host: string | undefined }> = [];
+/** A second server that must NEVER be contacted (SSRF probe). */
+let evil: Server;
+let evilBase: string;
+const evilHits: string[] = [];
+
+const listen = (srv: Server) => new Promise<string>((resolve) => srv.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(srv.address() as AddressInfo).port}`)));
+
+beforeAll(async () => {
+  ds = createServer((req, res) => {
+    dsHits.push({ url: req.url ?? '', host: req.headers.host });
+    res.writeHead(dsReply.status, { 'content-type': 'application/octet-stream' });
+    res.end(dsReply.body);
+  });
+  evil = createServer((req, res) => {
+    evilHits.push(req.url ?? '');
+    res.end('pwned');
+  });
+  dsBase = await listen(ds);
+  evilBase = await listen(evil);
+});
+afterAll(() => {
+  ds.close();
+  evil.close();
+});
+
+let dir: string;
+let ctx: Ctx;
+let app: ReturnType<typeof createApp>;
+let cfg: OfficeConfig;
+
+beforeEach(() => {
+  dsHits.length = 0;
+  evilHits.length = 0;
+  dsReply = { status: 200, body: 'edited bytes' };
+  dir = mkdtempSync(join(tmpdir(), 'fs-office-'));
+  ctx = createContext(defaultConfig({ dataDir: dir }));
+  cfg = {
+    url: 'https://office.example.com',
+    internalUrl: dsBase,
+    fsUrl: 'https://files.example.com',
+    jwtSecret: SECRET,
+    jwtHeader: 'Authorization',
+    maxBytes: 1024 * 1024,
+  };
+  app = createApp(ctx, [officePlugin(cfg)]);
+});
+afterEach(() => {
+  ctx.db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+interface Client {
+  id: string;
+  rootId: string;
+  token: string;
+  req(method: string, path: string, body?: unknown): Promise<Response>;
+  json(method: string, path: string, body?: unknown): Promise<any>;
+  upload(name: string, content: string, mime?: string, folder?: string): Promise<string>;
+  text(id: string): Promise<string>;
+}
+async function signup(email: string): Promise<Client> {
+  const j = { 'content-type': 'application/json' };
+  await app.request('/api/auth/register', { method: 'POST', headers: j, body: JSON.stringify({ email, name: email.split('@')[0], password: 'password123' }) });
+  const { token, user } = await (await app.request('/api/auth/login', { method: 'POST', headers: j, body: JSON.stringify({ email, password: 'password123' }) })).json();
+  const req = async (method: string, path: string, body?: unknown) =>
+    app.request(path, { method, headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? j : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  return {
+    id: user.id,
+    rootId: user.rootId,
+    token,
+    req,
+    json: async (m, p, b) => (await req(m, p, b)).json(),
+    upload: async (name, content, mime = DOCX, folder) => {
+      const res = await app.request(`/api/nodes/${folder ?? user.rootId}/files?name=${encodeURIComponent(name)}`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${token}`, 'content-type': mime },
+        body: content,
+      });
+      return (await res.json()).node.id as string;
+    },
+    text: async (id) => (await req('GET', `/api/nodes/${id}/content`)).text(),
+  };
+}
+
+const q = (url: string, name: string) => new URL(url).searchParams.get(name)!;
+const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  app.request(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+/** What Document Server sends when an editing session ends. `mode` = where it puts its JWT. */
+function callbackFor(cfgUrl: string, key: string, over: Record<string, unknown> = {}, mode: 'body' | 'header' = 'body') {
+  const path = new URL(cfgUrl).pathname + new URL(cfgUrl).search;
+  const body: Record<string, unknown> = { key, status: 2, url: 'http://onlyoffice-internal/cache/files/data/k_1/output.docx/output.docx?md5=abc&expires=9', users: [], ...over };
+  return mode === 'body'
+    ? { path, send: () => post(path, { ...body, token: signJwt(body, SECRET) }) }
+    : { path, send: () => post(path, body, { Authorization: `Bearer ${signJwt({ payload: body }, SECRET)}` }) };
+}
+const openConfig = async (c: Client, id: string, query = '') => (await c.json('GET', `/api/nodes/${id}/office-config${query}`)) as any;
+
+describe('configuration', () => {
+  const env = { FS_ONLYOFFICE_URL: 'https://office.example.com', FS_ONLYOFFICE_JWT_SECRET: SECRET, FS_PUBLIC_URL: 'https://files.example.com' };
+  it('parses a valid setup and refuses weak or unsafe ones', () => {
+    expect(officeConfigFromEnv({})).toBeUndefined();
+    expect(officeConfigFromEnv(env)).toMatchObject({ url: 'https://office.example.com', internalUrl: 'https://office.example.com', fsUrl: 'https://files.example.com', jwtHeader: 'Authorization' });
+    expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_JWT_SECRET: '' })).toThrow(/JWT_SECRET/);
+    expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_JWT_SECRET: 'short' })).toThrow(/32 characters/);
+    expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_URL: 'http://office.example.com' })).toThrow(/plain http/);
+    expect(officeConfigFromEnv({ ...env, FS_ONLYOFFICE_URL: 'http://localhost:8080', FS_ONLYOFFICE_ALLOW_INSECURE_HTTP: 'true' })).toBeTruthy();
+    expect(() => officeConfigFromEnv({ ...env, FS_PUBLIC_URL: '' })).toThrow(/FS_PUBLIC_URL/);
+    expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_MAX_MB: '0' })).toThrow(/MAX_MB/);
+  });
+  it('JWT helper: HS256 only, constant-time, honours exp, rejects tampering and alg none', () => {
+    const t = signJwt({ a: 1 }, SECRET);
+    expect(verifyJwt(t, SECRET)).toEqual({ a: 1 });
+    expect(verifyJwt(t, 'other-secret')).toBeNull();
+    expect(verifyJwt(signJwt({ a: 1, exp: Math.floor(Date.now() / 1000) - 5 }, SECRET), SECRET)).toBeNull();
+    const [h, b] = t.split('.');
+    expect(verifyJwt(`${h}.${Buffer.from('{"a":2}').toString('base64url')}.${t.split('.')[2]}`, SECRET)).toBeNull();
+    const none = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${b}.`;
+    expect(verifyJwt(none, SECRET)).toBeNull();
+    expect(verifyJwt('garbage', SECRET)).toBeNull();
+  });
+});
+
+describe('editor configuration', () => {
+  it('advertises office support to the web app', async () => {
+    const a = await signup('a@example.com');
+    const me = await a.json('GET', '/api/me');
+    expect(me.features.office.edit).toContain('docx');
+    expect(me.features.office.view).toContain('pdf');
+  });
+
+  it('gives an editor a signed config with a version-pinned key, file URL and callback URL', async () => {
+    const a = await signup('a@example.com');
+    const id = await a.upload('Report.docx', 'v1 bytes');
+    const r = await openConfig(a, id);
+    expect(r.documentServerUrl).toBe('https://office.example.com');
+    expect(r.canEdit).toBe(true);
+    const { token, ...rest } = r.config;
+    expect(verifyJwt(token, SECRET)).toEqual(rest); // Document Server can verify the whole config
+    expect(rest).toMatchObject({
+      documentType: 'word',
+      document: { fileType: 'docx', key: `${id}.1`, title: 'Report.docx', permissions: { edit: true } },
+      editorConfig: { mode: 'edit', user: { id: a.id }, customization: { forcesave: false } },
+    });
+    expect(rest.document.url).toMatch(/^https:\/\/files\.example\.com\/api\/onlyoffice\/file\?t=/);
+    expect(rest.editorConfig.callbackUrl).toMatch(/^https:\/\/files\.example\.com\/api\/onlyoffice\/callback\?t=/);
+    // our access tokens are NOT valid under the shared JWT secret (and vice versa): they cannot be swapped
+    expect(verifyJwt(q(rest.document.url, 't'), SECRET)).toBeNull();
+  });
+
+  it('view-only for viewers, for ?mode=view, and for formats that cannot be saved back', async () => {
+    const a = await signup('a@example.com');
+    const b = await signup('b@example.com');
+    const id = await a.upload('Report.docx', 'x');
+    await a.json('PUT', `/api/nodes/${id}/permissions`, { email: 'b@example.com', role: 'viewer' });
+    const v = await openConfig(b, id);
+    expect(v.canEdit).toBe(false);
+    expect(v.config.editorConfig.callbackUrl).toBeUndefined();
+    expect(v.config.document.permissions.edit).toBe(false);
+    expect((await openConfig(a, id, '?mode=view')).canEdit).toBe(false);
+    const legacy = await a.upload('Old.doc', 'x', 'application/msword');
+    expect((await openConfig(a, legacy)).canEdit).toBe(false);
+    const pdf = await a.upload('Paper.pdf', 'x', 'application/pdf');
+    const p = await openConfig(a, pdf);
+    expect(p).toMatchObject({ canEdit: false, config: { documentType: 'pdf' } });
+  });
+
+  it('refuses other types, oversized files, files you cannot see, and trashed files', async () => {
+    const a = await signup('a@example.com');
+    const b = await signup('b@example.com');
+    const txt = await a.upload('notes.txt', 'x', 'text/plain');
+    expect((await a.req('GET', `/api/nodes/${txt}/office-config`)).status).toBe(400);
+    const id = await a.upload('Report.docx', 'x');
+    expect((await b.req('GET', `/api/nodes/${id}/office-config`)).status).toBe(404);
+    cfg.maxBytes = 3;
+    const big = await a.upload('Big.docx', 'way more than three bytes');
+    expect((await a.req('GET', `/api/nodes/${big}/office-config`)).status).toBe(413);
+    await a.req('DELETE', `/api/nodes/${id}`);
+    expect((await a.req('GET', `/api/nodes/${id}/office-config`)).status).toBe(404);
+  });
+});
+
+describe('file download for Document Server', () => {
+  it('serves exactly the version the session was opened on, even after a newer one exists', async () => {
+    const a = await signup('a@example.com');
+    const id = await a.upload('Report.docx', 'version one');
+    const url = (await openConfig(a, id)).config.document.url as string;
+    await a.upload('Report.docx', 'version two!!');
+    const res = await app.request(new URL(url).pathname + new URL(url).search);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('version one');
+    expect(res.headers.get('content-type')).toBe(DOCX);
+    expect(res.headers.get('cache-control')).toMatch(/no-store/);
+  });
+
+  it('rejects forged, expired, wrong-purpose and revoked links', async () => {
+    const a = await signup('a@example.com');
+    const id = await a.upload('Report.docx', 'x');
+    const cfgd = await openConfig(a, id);
+    const fileUrl = new URL(cfgd.config.document.url);
+    const cbUrl = new URL(cfgd.config.editorConfig.callbackUrl);
+    const get = (t: string) => app.request(`/api/onlyoffice/file?t=${t}`);
+    expect((await get('nonsense')).status).toBe(403);
+    expect((await get(signJwt({ k: 'file', n: id, v: 1, u: a.id }, SECRET))).status).toBe(403); // right shape, wrong key
+    expect((await get(cbUrl.searchParams.get('t')!)).status).toBe(403); // a callback token is not a file token
+    expect((await get(fileUrl.searchParams.get('t')!)).status).toBe(200);
+    // access revoked: the owner disables... use another user with a grant that is then removed
+    const b = await signup('b@example.com');
+    await a.json('PUT', `/api/nodes/${id}/permissions`, { email: 'b@example.com', role: 'viewer' });
+    const bUrl = new URL((await openConfig(b, id)).config.document.url);
+    await a.req('DELETE', `/api/nodes/${id}/permissions/${b.id}`);
+    expect((await app.request(bUrl.pathname + bUrl.search)).status).toBe(404);
+  });
+});
+
+describe('save callback', () => {
+  async function opened(email = 'a@example.com', content = 'v1 bytes') {
+    const a = await signup(email);
+    const id = await a.upload('Report.docx', content);
+    const c = await openConfig(a, id);
+    return { a, id, key: c.config.document.key as string, cbUrl: c.config.editorConfig.callbackUrl as string };
+  }
+
+  it('saves the edited file as one new version (JWT in body or in header), fetching from OUR Document Server address', async () => {
+    const { a, id, key, cbUrl } = await opened();
+    const res = await callbackFor(cbUrl, key).send();
+    expect(await res.json()).toEqual({ error: 0 });
+    expect(await a.text(id)).toBe('edited bytes');
+    const versions = (await a.json('GET', `/api/nodes/${id}/versions`)).versions;
+    expect(versions).toHaveLength(2);
+    expect(versions[0]).toMatchObject({ version: 2, comment: 'Edited online (OnlyOffice)', mime: DOCX });
+    // it asked 127.0.0.1 (our configured internal URL), with the path from the callback — not the host it was given
+    expect(dsHits).toHaveLength(1);
+    expect(dsHits[0]!.url).toBe('/cache/files/data/k_1/output.docx/output.docx?md5=abc&expires=9');
+    expect(dsHits[0]!.host).toBe(new URL(dsBase).host);
+
+    // header mode: Authorization: Bearer <jwt of {payload: body}>
+    dsReply = { status: 200, body: 'second edit' };
+    const next = await openConfig(a, id);
+    const res2 = await callbackFor(next.config.editorConfig.callbackUrl, next.config.document.key, {}, 'header').send();
+    expect(await res2.json()).toEqual({ error: 0 });
+    expect(await a.text(id)).toBe('second edit');
+  });
+
+  it('acknowledges non-final statuses without saving', async () => {
+    const { a, id, key, cbUrl } = await opened();
+    for (const status of [1, 4, 6, 3, 7]) expect(await (await callbackFor(cbUrl, key, { status }).send()).json()).toEqual({ error: 0 });
+    expect(dsHits).toHaveLength(0);
+    expect(await a.text(id)).toBe('v1 bytes');
+  });
+
+  it('rejects callbacks without a valid Document Server JWT, or with a tampered body', async () => {
+    const { a, id, key, cbUrl } = await opened();
+    const path = new URL(cbUrl).pathname + new URL(cbUrl).search;
+    const body = { key, status: 2, url: 'http://x/cache/files/a' };
+    expect((await post(path, body)).status).toBe(403); // no JWT at all
+    expect((await post(path, { ...body, token: signJwt(body, 'wrong-secret-wrong-secret-wrong-secret-') })).status).toBe(403);
+    expect((await post(path, { ...body, token: 'nonsense' })).status).toBe(403);
+    // signed as "status 1" then flipped to 2: only the SIGNED fields count, so this is refused
+    const signed = signJwt({ key, status: 1, url: body.url }, SECRET);
+    expect((await post(path, { ...body, token: signed })).status).toBe(200); // acknowledged as status 1 -> nothing happens
+    expect(dsHits).toHaveLength(0);
+    // valid DS JWT but our URL token is missing / for another file
+    expect((await post(`/api/onlyoffice/callback?t=bad`, { ...body, token: signJwt(body, SECRET) })).status).toBe(403);
+    const other = await a.upload('Other.docx', 'o');
+    const otherCb = (await openConfig(a, other)).config.editorConfig.callbackUrl as string;
+    const mismatch = callbackFor(otherCb, key); // key of file 1 with the token of file 2
+    expect((await mismatch.send()).status).toBe(400);
+    expect(await a.text(id)).toBe('v1 bytes');
+  });
+
+  it('never fetches an address chosen by the callback (SSRF): host is ignored, other paths refused', async () => {
+    const { a, id, key, cbUrl } = await opened();
+    const evilUrl = `${evilBase}/cache/files/data/k/output.docx?md5=1`;
+    expect(await (await callbackFor(cbUrl, key, { url: evilUrl }).send()).json()).toEqual({ error: 0 });
+    expect(evilHits).toHaveLength(0); // the attacker's server was never contacted
+    expect(dsHits).toHaveLength(1);
+    expect(await a.text(id)).toBe('edited bytes');
+
+    dsHits.length = 0;
+    const next = await openConfig(a, id);
+    for (const url of [`${dsBase}/etc/passwd`, 'file:///etc/passwd', 'not a url', `${dsBase}/cache/../admin`]) {
+      const r = await callbackFor(next.config.editorConfig.callbackUrl, next.config.document.key, { url }).send();
+      expect(await r.json()).toEqual({ error: 1 });
+    }
+    expect(dsHits).toHaveLength(0);
+    expect(evilHits).toHaveLength(0);
+  });
+
+  it('keeps a conflicting edit as a copy instead of overwriting a newer version; repeated callbacks add nothing', async () => {
+    const { a, id, key, cbUrl } = await opened();
+    await a.upload('Report.docx', 'someone else saved this'); // version 2 while the session (version 1) is open
+    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 0 });
+    expect(await a.text(id)).toBe('someone else saved this'); // untouched
+    const kids = (await a.json('GET', `/api/nodes/${a.rootId}/children`)).children as Array<{ id: string; name: string }>;
+    const copy = kids.find((n) => /^Report \(conflict \d{4}-\d\d-\d\d \d\d\.\d\d\)\.docx$/.test(n.name));
+    expect(copy).toBeTruthy();
+    expect(await a.text(copy!.id)).toBe('edited bytes');
+    // Document Server retries delivery: the same callback again must not create more files or versions
+    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 0 });
+    const after = (await a.json('GET', `/api/nodes/${a.rootId}/children`)).children as unknown[];
+    expect(after).toHaveLength(kids.length);
+
+    // and a retry of a normal save is idempotent too
+    const second = await opened('b@example.com');
+    await callbackFor(second.cbUrl, second.key).send();
+    await callbackFor(second.cbUrl, second.key).send();
+    expect((await second.a.json('GET', `/api/nodes/${second.id}/versions`)).versions).toHaveLength(2);
+    expect((await second.a.json('GET', `/api/nodes/${second.a.rootId}/children`)).children).toHaveLength(1);
+  });
+
+  it('reports failure (error 1) so edits are not silently lost: quota, size, permission, trash, unreachable server', async () => {
+    const { a, id, key, cbUrl } = await opened();
+    const admin = await signup('root@example.com');
+    void admin;
+    // size cap
+    dsReply = { status: 200, body: Buffer.alloc(cfg.maxBytes + 1) };
+    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
+    // Document Server error
+    dsReply = { status: 500, body: 'boom' };
+    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
+    // quota
+    dsReply = { status: 200, body: 'x'.repeat(100) };
+    ctx.db.prepare('UPDATE users SET quota_bytes = 50 WHERE id = ?').run(a.id);
+    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
+    expect(await a.text(id)).toBe('v1 bytes');
+    ctx.db.prepare('UPDATE users SET quota_bytes = NULL WHERE id = ?').run(a.id);
+    // editor rights removed mid-session
+    const b = await signup('b@example.com');
+    await a.json('PUT', `/api/nodes/${id}/permissions`, { email: 'b@example.com', role: 'editor' });
+    const bc = await openConfig(b, id);
+    await a.req('DELETE', `/api/nodes/${id}/permissions/${b.id}`);
+    expect(await (await callbackFor(bc.config.editorConfig.callbackUrl, bc.config.document.key).send()).json()).toEqual({ error: 1 });
+    // trashed while editing
+    await a.req('DELETE', `/api/nodes/${id}`);
+    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
+    // Document Server unreachable
+    cfg.internalUrl = 'http://127.0.0.1:1';
+    const fresh = await opened('c@example.com');
+    expect(await (await callbackFor(fresh.cbUrl, fresh.key).send()).json()).toEqual({ error: 1 });
+  });
+
+  it('credits the last editor from the session, and checks that they may still edit', async () => {
+    const { a, id, key, cbUrl } = await opened();
+    const b = await signup('b@example.com');
+    await a.json('PUT', `/api/nodes/${id}/permissions`, { email: 'b@example.com', role: 'editor' });
+    await callbackFor(cbUrl, key, { users: [a.id, b.id] }).send();
+    expect((await a.json('GET', `/api/nodes/${id}/versions`)).versions[0].createdByName).toBe('b');
+    // a "last editor" without rights falls back to the person who opened the session
+    const c = await signup('c@example.com');
+    const next = await openConfig(a, id);
+    dsReply = { status: 200, body: 'again' };
+    await callbackFor(next.config.editorConfig.callbackUrl, next.config.document.key, { users: [c.id] }).send();
+    expect((await a.json('GET', `/api/nodes/${id}/versions`)).versions[0].createdByName).toBe('a');
+  });
+
+  it('throttles repeated bad tokens per client IP', async () => {
+    await opened();
+    ctx.limits.authFailIp = new RateLimiter({ max: 3, windowMs: 60_000 });
+    for (let i = 0; i < 3; i++) expect((await post('/api/onlyoffice/callback?t=bad', { key: 'k.1', status: 2 })).status).toBe(403);
+    expect((await post('/api/onlyoffice/callback?t=bad', { key: 'k.1', status: 2 })).status).toBe(429);
+    expect((await app.request('/api/onlyoffice/file?t=bad')).status).toBe(429);
+  });
+});

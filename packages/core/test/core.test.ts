@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -421,6 +422,8 @@ describe('online editing (save with base version)', () => {
     expect(stale.status).toBe(409);
     expect((await stale.json()).error.code).toBe('version_conflict');
     expect(await a.text(`/api/nodes/${id}/content`)).toBe('two');
+    // the refused upload must not leave its bytes behind in the blob store
+    expect(await ctx.blobs.exists(createHash('sha256').update('conflicting').digest('hex'))).toBe(false);
 
     expect((await save(a, id, 2, 'two')).status).toBe(200); // identical content: no new version
     expect((await a.json('GET', `/api/nodes/${id}/versions`)).versions).toHaveLength(2);

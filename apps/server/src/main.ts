@@ -6,6 +6,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp, createContext, defaultConfig, disabledRateLimits, files, uploads } from '@fs/core';
 import { ssoPluginFromEnv } from '@fs/auth-sso';
+import { officePluginFromEnv } from '@fs/onlyoffice';
 
 const config = defaultConfig({
   dataDir: process.env.FS_DATA_DIR ?? './data',
@@ -32,8 +33,12 @@ if (!sso && !config.localLogin) {
 }
 if (sso) console.log(`single sign-on enabled (local password login ${config.localLogin ? 'also on' : 'OFF'})`);
 
+// OnlyOffice Docs: edit .docx/.xlsx/.pptx in the browser (see docs/ONLYOFFICE.md). Needs a Document Server you run.
+const office = officePluginFromEnv(process.env);
+if (office) console.log('OnlyOffice integration enabled');
+
 const ctx = createContext(config, { blobs });
-const app = createApp(ctx, sso ? [sso] : []);
+const app = createApp(ctx, [sso, office].filter((p): p is NonNullable<typeof p> => !!p));
 
 // Discard abandoned resumable uploads (on start, then hourly).
 const sweep = () => uploads.sweepUploads(ctx).catch((err) => console.error('upload sweep failed', err));
