@@ -1,5 +1,5 @@
 import type { Ctx } from './context';
-import { all, one, run } from './db';
+import { one, run } from './db';
 import { AppError } from './errors';
 
 /**
@@ -50,19 +50,4 @@ export function setUserQuota(ctx: Ctx, userId: string, quotaBytes: number | null
   if (quotaBytes !== null && (!Number.isSafeInteger(quotaBytes) || quotaBytes < 0)) throw new AppError(400, 'invalid_quota');
   const r = run(ctx.db, 'UPDATE users SET quota_bytes = ? WHERE id = ?', quotaBytes, userId);
   if (r.changes === 0) throw new AppError(404, 'not_found', 'No such user');
-}
-
-export function listUsersWithUsage(ctx: Ctx) {
-  return all<{ id: string; email: string; name: string; is_admin: number; quota_bytes: number | null }>(
-    ctx.db,
-    'SELECT id,email,name,is_admin,quota_bytes FROM users ORDER BY created_at',
-  ).map((u) => ({
-    id: u.id,
-    email: u.email,
-    name: u.name,
-    isAdmin: !!u.is_admin,
-    used: usedBytes(ctx, u.id),
-    quota: u.quota_bytes ?? ctx.config.defaultQuotaBytes,
-    customQuota: u.quota_bytes !== null,
-  }));
 }

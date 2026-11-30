@@ -5,6 +5,7 @@ export interface UserRow {
   password_hash: string;
   is_admin: number;
   created_at: number;
+  disabled_at: number | null;
 }
 
 export interface NodeRow {

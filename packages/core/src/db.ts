@@ -155,6 +155,20 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX identities_user ON identities(user_id);
   `,
+  /* 6: account disabling + admin audit log */ `
+  ALTER TABLE users ADD COLUMN disabled_at INTEGER;
+  CREATE TABLE admin_audit (
+    id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    actor_id TEXT,
+    actor_email TEXT NOT NULL,
+    target_id TEXT,
+    target_email TEXT,
+    action TEXT NOT NULL,
+    detail TEXT
+  );
+  CREATE INDEX admin_audit_at ON admin_audit(at);
+  `,
 ];
 
 export function openDb(path: string): DB {

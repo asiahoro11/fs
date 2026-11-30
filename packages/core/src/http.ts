@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { z, ZodError } from 'zod';
 import { requireRole } from './acl';
+import * as admin from './admin';
 import { authenticate, login, logout, register } from './auth';
 import type { Ctx } from './context';
 import { AppError } from './errors';
@@ -542,27 +543,70 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     return c.body(null, 204);
   });
 
-  // ------------------------------------------------ admin
-  app.post('/api/admin/gc', async (c) => {
-    if (!c.get('user').isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
-    return c.json({ removed: await files.gcBlobs(ctx) });
+  // ------------------------------------------------ admin (every handler below re-checks isAdmin inside admin.ts)
+  const adminOnly = (c: Context): User => {
+    const u = c.get('user');
+    if (!u.isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
+    return u;
+  };
+  app.get('/api/admin/overview', (c) => c.json(admin.overview(ctx, adminOnly(c))));
+  app.get('/api/admin/users', (c) => c.json({ users: admin.listUsers(ctx, adminOnly(c)) }));
+  app.post('/api/admin/users', async (c) => {
+    const input = await body(
+      c,
+      z.object({
+        email: z.string().max(254),
+        name: z.string().max(100),
+        password: z.string().min(8).max(200),
+        isAdmin: z.boolean().optional(),
+        quotaBytes: z.number().int().min(0).nullable().optional(),
+      }),
+    );
+    return c.json({ user: await admin.createUser(ctx, adminOnly(c), input) }, 201);
   });
-  app.get('/api/admin/users', (c) => {
-    if (!c.get('user').isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
-    return c.json({ users: quota.listUsersWithUsage(ctx) });
+  // quotaBytes: bytes (0 = unlimited) or null for the instance default. Only the fields you send change.
+  app.patch('/api/admin/users/:id', async (c) => {
+    const changes = await body(
+      c,
+      z.object({
+        name: z.string().max(100).optional(),
+        isAdmin: z.boolean().optional(),
+        disabled: z.boolean().optional(),
+        quotaBytes: z.number().int().min(0).nullable().optional(),
+      }),
+    );
+    return c.json({ user: admin.updateUser(ctx, adminOnly(c), c.req.param('id'), changes) });
   });
-  // quotaBytes: number of bytes (0 = unlimited) or null to fall back to the instance default.
+  // Kept for compatibility with earlier clients; same as PATCH {quotaBytes}.
   app.put('/api/admin/users/:id/quota', async (c) => {
-    if (!c.get('user').isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
     const { quotaBytes } = await body(c, z.object({ quotaBytes: z.number().int().min(0).nullable() }));
-    quota.setUserQuota(ctx, c.req.param('id'), quotaBytes);
+    admin.updateUser(ctx, adminOnly(c), c.req.param('id'), { quotaBytes });
     return c.json({ storage: quota.storageInfo(ctx, c.req.param('id')) });
+  });
+  app.post('/api/admin/users/:id/reset-password', async (c) => {
+    const { password } = await body(c, z.object({ password: z.string().min(8).max(200) }));
+    await admin.resetPassword(ctx, adminOnly(c), c.req.param('id'), password);
+    return c.body(null, 204);
+  });
+  app.post('/api/admin/users/:id/revoke-sessions', (c) =>
+    c.json({ revoked: admin.revokeSessions(ctx, adminOnly(c), c.req.param('id')) }),
+  );
+  app.get('/api/admin/audit', (c) =>
+    c.json({ entries: admin.auditLog(ctx, adminOnly(c), Number(c.req.query('limit') ?? 100)) }),
+  );
+  app.post('/api/admin/gc', async (c) => {
+    const actor = adminOnly(c);
+    const removed = await files.gcBlobs(ctx);
+    admin.recordAudit(ctx, actor, 'maintenance.gc', null, { removed });
+    return c.json({ removed });
   });
   // Apply the retention policy to existing history (it already runs on every new version), then GC.
   app.post('/api/admin/prune-versions', async (c) => {
-    if (!c.get('user').isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
+    const actor = adminOnly(c);
     const versions = files.pruneAllVersions(ctx);
-    return c.json({ versions, blobs: await files.gcBlobs(ctx) });
+    const blobs = await files.gcBlobs(ctx);
+    admin.recordAudit(ctx, actor, 'maintenance.prune_versions', null, { versions, blobs });
+    return c.json({ versions, blobs });
   });
 
   uploads.resumePendingUploads(ctx);

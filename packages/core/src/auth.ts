@@ -38,6 +38,31 @@ export function toUser(ctx: Ctx, row: UserRow): User {
   return { id: row.id, email: row.email, name: row.name, isAdmin: !!row.is_admin, rootId: root.id };
 }
 
+/** Insert a user and their (empty) root folder. The caller wraps this in a transaction. */
+export function insertUser(
+  ctx: Ctx,
+  u: { id: string; email: string; name: string; passwordHash: string; isAdmin: boolean; now: number },
+): void {
+  run(
+    ctx.db,
+    'INSERT INTO users(id,email,name,password_hash,is_admin,created_at) VALUES (?,?,?,?,?,?)',
+    u.id,
+    u.email,
+    u.name,
+    u.passwordHash,
+    u.isAdmin ? 1 : 0,
+    u.now,
+  );
+  run(
+    ctx.db,
+    "INSERT INTO nodes(id,parent_id,name,type,owner_id,created_at,updated_at) VALUES (?,NULL,'','folder',?,?,?)",
+    randomUUID(),
+    u.id,
+    u.now,
+    u.now,
+  );
+}
+
 export async function register(
   ctx: Ctx,
   input: { email: string; name: string; password: string },
@@ -57,24 +82,7 @@ export async function register(
   try {
     tx(ctx.db, () => {
       const first = one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users')!.n === 0;
-      run(
-        ctx.db,
-        'INSERT INTO users(id,email,name,password_hash,is_admin,created_at) VALUES (?,?,?,?,?,?)',
-        id,
-        email,
-        input.name.trim(),
-        passwordHash,
-        first ? 1 : 0,
-        now,
-      );
-      run(
-        ctx.db,
-        "INSERT INTO nodes(id,parent_id,name,type,owner_id,created_at,updated_at) VALUES (?,NULL,'','folder',?,?,?)",
-        randomUUID(),
-        id,
-        now,
-        now,
-      );
+      insertUser(ctx, { id, email, name: input.name.trim(), passwordHash, isAdmin: first, now });
     });
   } catch (err) {
     if (isUniqueViolation(err)) throw new AppError(409, 'email_taken', 'Email already registered');
@@ -98,6 +106,8 @@ export async function login(
     recordFailure(email);
     throw new AppError(401, 'invalid_credentials', 'Invalid email or password');
   }
+  // Only after the password is proven, so this does not reveal which addresses have accounts.
+  if (row.disabled_at !== null) throw new AppError(403, 'account_disabled', 'This account has been disabled');
   failures.delete(email);
   const token = randomToken();
   const now = Date.now();
@@ -124,7 +134,8 @@ export function authenticate(ctx: Ctx, token: string): User | null {
     return null;
   }
   const row = one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', s.user_id);
-  return row ? toUser(ctx, row) : null;
+  // A disabled account stops working at once, even with a session issued earlier.
+  return row && row.disabled_at === null ? toUser(ctx, row) : null;
 }
 
 export function logout(ctx: Ctx, token: string): void {

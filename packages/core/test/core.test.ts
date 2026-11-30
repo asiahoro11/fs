@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RateLimiter, createApp, createContext, defaultConfig, files, loginExternal, type Ctx, type ExternalLogin } from '../src';
+import { RateLimiter, admin, createApp, createContext, defaultConfig, files, loginExternal, type Ctx, type ExternalLogin, type User } from '../src';
 
 let dir: string;
 let ctx: Ctx;
@@ -62,6 +62,162 @@ async function signup(email: string): Promise<Client> {
     text: async (p) => (await req('GET', p)).text(),
   };
 }
+
+describe('admin console', () => {
+  const rawLogin = (email: string, password: string) =>
+    app.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) });
+  const patch = (c: Client, id: string, body: unknown) => c.req('PATCH', `/api/admin/users/${id}`, body);
+  async function setup() {
+    const root = await signup('root@example.com'); // first account = admin
+    const user = await signup('user@example.com');
+    const userId = (await user.json('GET', '/api/me')).user.id as string;
+    const rootId = (await root.json('GET', '/api/me')).user.id as string;
+    return { root, user, userId, rootId };
+  }
+
+  it('every admin endpoint refuses non-admins', async () => {
+    const { user, userId } = await setup();
+    const calls: Array<[string, string, unknown?]> = [
+      ['GET', '/api/admin/overview'],
+      ['GET', '/api/admin/users'],
+      ['POST', '/api/admin/users', { email: 'x@y.co', name: 'x', password: 'password123' }],
+      ['PATCH', `/api/admin/users/${userId}`, { isAdmin: true }],
+      ['PUT', `/api/admin/users/${userId}/quota`, { quotaBytes: 1 }],
+      ['POST', `/api/admin/users/${userId}/reset-password`, { password: 'password123' }],
+      ['POST', `/api/admin/users/${userId}/revoke-sessions`],
+      ['GET', '/api/admin/audit'],
+      ['POST', '/api/admin/gc'],
+      ['POST', '/api/admin/prune-versions'],
+    ];
+    for (const [m, p, b] of calls) expect((await user.req(m, p, b)).status, `${m} ${p}`).toBe(403);
+    expect((await app.request('/api/admin/users')).status).toBe(401);
+    // and nothing happened
+    expect((await user.json('GET', '/api/me')).user.isAdmin).toBe(false);
+  });
+
+  it('lists users with usage, quota, role and source', async () => {
+    const { root, user, userId } = await setup();
+    await user.upload(user.rootId, 'a.txt', '0123456789');
+    await root.json('PATCH', `/api/admin/users/${userId}`, { quotaBytes: 100 });
+    const list = (await root.json('GET', '/api/admin/users')).users as Array<Record<string, any>>;
+    const u = list.find((x) => x.id === userId)!;
+    expect(u).toMatchObject({ email: 'user@example.com', isAdmin: false, disabled: false, used: 10, quota: 100, customQuota: true, sources: ['local'] });
+    expect(list.find((x) => x.email === 'root@example.com')).toMatchObject({ isAdmin: true, customQuota: false, quota: 0 });
+    await loginExternal(ctx, { provider: 'ldap', subject: 's1', email: 'dir@corp.example', name: 'Dir', emailVerified: true, policy: { autoProvision: true, linkByEmail: false } });
+    const again = (await root.json('GET', '/api/admin/users')).users as Array<Record<string, any>>;
+    expect(again.find((x) => x.email === 'dir@corp.example')!.sources).toEqual(['ldap']);
+  });
+
+  it('sets quota as bytes / unlimited / default, validates it, and enforces it', async () => {
+    const { root, user, userId } = await setup();
+    expect((await patch(root, userId, { quotaBytes: 15 })).status).toBe(200);
+    expect((await user.upload(user.rootId, 'big.txt', 'x'.repeat(20))).status).toBe(507);
+    expect((await patch(root, userId, { quotaBytes: 0 })).status).toBe(200); // unlimited
+    expect((await user.upload(user.rootId, 'big.txt', 'x'.repeat(20))).status).toBe(201);
+    expect((await patch(root, userId, { quotaBytes: null })).status).toBe(200); // default
+    expect((await root.json('GET', '/api/admin/users')).users.find((x: any) => x.id === userId).customQuota).toBe(false);
+    expect((await patch(root, userId, { quotaBytes: -1 })).status).toBe(400);
+    expect((await patch(root, userId, { quotaBytes: 1.5 })).status).toBe(400);
+    expect((await patch(root, 'no-such-user', { quotaBytes: 5 })).status).toBe(404);
+  });
+
+  it('grants and revokes admin; the change applies to the very next request', async () => {
+    const { root, user, userId } = await setup();
+    expect((await user.req('GET', '/api/admin/users')).status).toBe(403);
+    await patch(root, userId, { isAdmin: true });
+    expect((await user.req('GET', '/api/admin/users')).status).toBe(200);
+    await patch(root, userId, { isAdmin: false });
+    expect((await user.req('GET', '/api/admin/users')).status).toBe(403);
+  });
+
+  it('will not let you disable or demote yourself, nor remove the last active admin', async () => {
+    const { root, rootId } = await setup();
+    for (const body of [{ isAdmin: false }, { disabled: true }]) {
+      const res = await patch(root, rootId, body);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('cannot_modify_self');
+    }
+    expect((await patch(root, rootId, { quotaBytes: 5, name: 'Root Admin' })).status).toBe(200); // harmless changes are fine
+    // defence in depth for a stale/impersonated actor: the sole active admin cannot be removed
+    const ghost: User = { id: 'ghost', email: 'ghost@x.co', name: 'g', isAdmin: true, rootId: 'r' };
+    expect(() => admin.updateUser(ctx, ghost, rootId, { isAdmin: false })).toThrowError(/last active administrator/);
+    expect(() => admin.updateUser(ctx, ghost, rootId, { disabled: true })).toThrowError(/last active administrator/);
+    const admins = await signup('second@example.com');
+    await root.json('PATCH', `/api/admin/users/${(await admins.json('GET', '/api/me')).user.id}`, { isAdmin: true });
+    expect(admin.updateUser(ctx, ghost, rootId, { isAdmin: false }).isAdmin).toBe(false); // now another admin exists
+  });
+
+  it('disabling kills existing sessions at once and blocks every way of signing in; enabling restores it', async () => {
+    const { root, user, userId } = await setup();
+    expect((await user.req('GET', '/api/me')).status).toBe(200);
+    await patch(root, userId, { disabled: true });
+    expect((await user.req('GET', '/api/me')).status).toBe(401);
+    expect((await rawLogin('user@example.com', 'password123')).status).toBe(403);
+    expect((await (await rawLogin('user@example.com', 'password123')).json()).error.code).toBe('account_disabled');
+    expect((await rawLogin('user@example.com', 'wrong-password')).status).toBe(401); // no hint that the account exists
+    await expect(
+      loginExternal(ctx, { provider: 'ldap', subject: 'x', email: 'user@example.com', name: 'u', emailVerified: true, policy: { autoProvision: true, linkByEmail: true } }),
+    ).rejects.toMatchObject({ code: 'account_disabled' });
+    expect((await root.json('GET', '/api/admin/users')).users.find((x: any) => x.id === userId).disabled).toBe(true);
+    await patch(root, userId, { disabled: false });
+    expect((await rawLogin('user@example.com', 'password123')).status).toBe(200);
+  });
+
+  it('a disabled SSO user stays blocked even though the provider still authenticates them', async () => {
+    const { root } = await setup();
+    const login = { provider: 'oidc', subject: 'sso-1', email: 'sso@corp.example', name: 'Sso', emailVerified: true, policy: { autoProvision: true, linkByEmail: false } };
+    const s = await loginExternal(ctx, login);
+    await patch(root, s.user.id, { disabled: true });
+    await expect(loginExternal(ctx, login)).rejects.toMatchObject({ status: 403, code: 'account_disabled' });
+  });
+
+  it('creates users, rejecting duplicates and weak input; created admins/quotas apply', async () => {
+    const { root } = await setup();
+    const res = await root.req('POST', '/api/admin/users', { email: 'New@Example.com', name: 'New Person', password: 'password123', isAdmin: true, quotaBytes: 50 });
+    expect(res.status).toBe(201);
+    expect((await res.json()).user).toMatchObject({ email: 'new@example.com', isAdmin: true, quota: 50, customQuota: true });
+    expect((await rawLogin('new@example.com', 'password123')).status).toBe(200);
+    expect((await root.req('POST', '/api/admin/users', { email: 'new@example.com', name: 'dup', password: 'password123' })).status).toBe(409);
+    expect((await root.req('POST', '/api/admin/users', { email: 'bad', name: 'x', password: 'password123' })).status).toBe(400);
+    expect((await root.req('POST', '/api/admin/users', { email: 'ok@example.com', name: 'x', password: 'short' })).status).toBe(400);
+    expect((await root.req('POST', '/api/admin/users', { email: 'ok@example.com', name: '  ', password: 'password123' })).status).toBe(400);
+  });
+
+  it('resets a password and signs the user out everywhere; can also revoke sessions alone', async () => {
+    const { root, user, userId } = await setup();
+    expect((await root.req('POST', `/api/admin/users/${userId}/reset-password`, { password: 'short' })).status).toBe(400);
+    expect((await root.req('POST', `/api/admin/users/${userId}/reset-password`, { password: 'brand-new-pass' })).status).toBe(204);
+    expect((await user.req('GET', '/api/me')).status).toBe(401);
+    expect((await rawLogin('user@example.com', 'password123')).status).toBe(401);
+    const again = await rawLogin('user@example.com', 'brand-new-pass');
+    expect(again.status).toBe(200);
+    const { token } = await again.json();
+    const revoked = await (await root.req('POST', `/api/admin/users/${userId}/revoke-sessions`)).json();
+    expect(revoked.revoked).toBeGreaterThanOrEqual(1);
+    expect((await app.request('/api/me', { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
+  });
+
+  it('keeps an audit trail of every change, newest first, with actor, target and details', async () => {
+    const { root, userId } = await setup();
+    await patch(root, userId, { quotaBytes: 1000, isAdmin: true });
+    await patch(root, userId, { disabled: true });
+    await root.req('POST', '/api/admin/gc');
+    await patch(root, userId, { quotaBytes: 1000 }); // no change -> no entry
+    const entries = (await root.json('GET', '/api/admin/audit')).entries as Array<Record<string, any>>;
+    expect(entries.map((e) => e.action)).toEqual(['maintenance.gc', 'user.disabled', 'quota.set', 'role.admin_granted']);
+    expect(entries[3]).toMatchObject({ actor: 'root@example.com', target: 'user@example.com' });
+    expect(entries.find((e) => e.action === 'quota.set')!.detail).toEqual({ from: null, to: 1000 });
+    expect((await root.json('GET', '/api/admin/audit?limit=2')).entries).toHaveLength(2);
+  });
+
+  it('shows an overview of the instance', async () => {
+    const { root, user, userId } = await setup();
+    await user.upload(user.rootId, 'a.txt', 'hello');
+    await patch(root, userId, { disabled: true });
+    const o = await root.json('GET', '/api/admin/overview');
+    expect(o).toMatchObject({ users: 2, admins: 1, disabled: 1, storedBytes: 5, blobs: 1, orphanedBlobs: 0, defaultQuotaBytes: 0, localLogin: true });
+  });
+});
 
 describe('external identities (SSO / directory)', () => {
   const base = (over: Partial<ExternalLogin> = {}): ExternalLogin => ({

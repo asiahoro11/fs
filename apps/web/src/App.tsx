@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, hasToken, setToken, setUnauthorizedHandler, type Storage, type User } from './api';
+import { AdminView } from './AdminView';
 import { EditorView } from './EditorView';
 import { GroupsView } from './GroupsView';
 import { FolderView, SharedView, TrashView } from './Files';
@@ -12,6 +13,7 @@ import { UploadProvider } from './uploads';
 import { Icon, LangSwitch, type IconName } from './ui';
 
 export function App() {
+  const { t } = useT();
   const path = usePath();
   const route = parse(path);
   const [user, setUser] = useState<User | null>(null);
@@ -64,6 +66,7 @@ export function App() {
         {route.page === 'shared' && <SharedView />}
         {route.page === 'trash' && <TrashView />}
         {route.page === 'groups' && <GroupsView user={user} />}
+        {route.page === 'admin' && (user.isAdmin ? <AdminView me={user} /> : <p className="empty">{t('forbiddenPage')}</p>)}
         {route.page === 'edit' && <EditorView key={route.id} id={route.id} />}
       </Shell>
     </UploadProvider>
@@ -113,6 +116,7 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
     { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared' },
     { to: '/groups', label: t('groups'), icon: 'group', active: route.page === 'groups' },
     { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash' },
+    ...(user.isAdmin ? [{ to: '/admin', label: t('admin'), icon: 'settings' as IconName, active: route.page === 'admin' }] : []),
   ];
   return (
     <div className="shell">

@@ -48,6 +48,40 @@ export interface AuthProviders {
   registration: boolean;
   providers: Array<{ id: string; type: 'oidc' | 'ldap'; label: string }>;
 }
+export interface AdminUser {
+  id: string;
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  disabled: boolean;
+  createdAt: number;
+  lastLoginAt: number | null;
+  sources: string[];
+  used: number;
+  quota: number;
+  customQuota: boolean;
+}
+export interface AdminOverview {
+  users: number;
+  admins: number;
+  disabled: number;
+  storedBytes: number;
+  blobs: number;
+  orphanedBlobs: number;
+  defaultQuotaBytes: number;
+  localLogin: boolean;
+  providers: Array<{ id: string; type: string; label: string }>;
+  versionKeepLast: number;
+  versionKeepDays: number;
+}
+export interface AuditEntry {
+  id: string;
+  at: number;
+  actor: string;
+  target: string | null;
+  action: string;
+  detail: Record<string, unknown> | null;
+}
 export interface GroupDto {
   id: string;
   name: string;
@@ -204,6 +238,18 @@ export const api = {
   grantGroup: (id: string, groupId: string, role: 'viewer' | 'editor') =>
     request<{ grant: GroupGrantDto }>('PUT', `/api/nodes/${id}/group-permissions`, { groupId, role }),
   revokeGroup: (id: string, groupId: string) => request<void>('DELETE', `/api/nodes/${id}/group-permissions/${groupId}`),
+
+  adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
+  adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
+  adminCreateUser: (u: { email: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>
+    request<{ user: AdminUser }>('POST', '/api/admin/users', u),
+  adminUpdateUser: (id: string, changes: { name?: string; isAdmin?: boolean; disabled?: boolean; quotaBytes?: number | null }) =>
+    request<{ user: AdminUser }>('PATCH', `/api/admin/users/${id}`, changes),
+  adminResetPassword: (id: string, password: string) => request<void>('POST', `/api/admin/users/${id}/reset-password`, { password }),
+  adminRevokeSessions: (id: string) => request<{ revoked: number }>('POST', `/api/admin/users/${id}/revoke-sessions`),
+  adminAudit: (limit = 200) => request<{ entries: AuditEntry[] }>('GET', `/api/admin/audit?limit=${limit}`),
+  adminGc: () => request<{ removed: number }>('POST', '/api/admin/gc'),
+  adminPrune: () => request<{ versions: number; blobs: number }>('POST', '/api/admin/prune-versions'),
 
   groups: () => request<{ groups: GroupDto[] }>('GET', '/api/groups'),
   group: (id: string) => request<{ group: GroupDetailDto }>('GET', `/api/groups/${id}`),

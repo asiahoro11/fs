@@ -3,7 +3,7 @@ import type { Ctx } from './context';
 import { isUniqueViolation, one, run, tx } from './db';
 import { AppError } from './errors';
 import { hashPassword, randomToken, sha256 } from './security';
-import { toUser } from './auth';
+import { insertUser, toUser } from './auth';
 import type { User, UserRow } from './types';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -75,25 +75,7 @@ export async function loginExternal(ctx: Ctx, input: ExternalLogin): Promise<{ t
       const passwordHash = await hashPassword(randomToken(32)); // unusable: nobody knows it
       userId = randomUUID();
       try {
-        tx(ctx.db, () => {
-          run(
-            ctx.db,
-            'INSERT INTO users(id,email,name,password_hash,is_admin,created_at) VALUES (?,?,?,?,0,?)',
-            userId!,
-            email,
-            name,
-            passwordHash,
-            now,
-          );
-          run(
-            ctx.db,
-            "INSERT INTO nodes(id,parent_id,name,type,owner_id,created_at,updated_at) VALUES (?,NULL,'','folder',?,?,?)",
-            randomUUID(),
-            userId!,
-            now,
-            now,
-          );
-        });
+        tx(ctx.db, () => insertUser(ctx, { id: userId!, email, name, passwordHash, isAdmin: false, now }));
       } catch (err) {
         if (isUniqueViolation(err)) throw new AppError(409, 'account_exists', 'Account already exists');
         throw err;
@@ -112,6 +94,10 @@ export async function loginExternal(ctx: Ctx, input: ExternalLogin): Promise<{ t
     );
   } else {
     run(ctx.db, 'UPDATE identities SET last_login_at = ? WHERE provider = ? AND subject = ?', now, input.provider, input.subject);
+  }
+
+  if (one<{ d: number | null }>(ctx.db, 'SELECT disabled_at AS d FROM users WHERE id = ?', userId)?.d != null) {
+    throw new AppError(403, 'account_disabled', 'This account has been disabled');
   }
 
   // Keep the display name in sync with the directory; the email is the login key elsewhere, so leave it alone.
