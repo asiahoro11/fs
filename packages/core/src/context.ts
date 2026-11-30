@@ -93,6 +93,8 @@ export interface Ctx {
   authProviders: AuthProviderInfo[];
   /** Optional capabilities plugins switch on (e.g. `office`); returned by GET /api/me so the web app can adapt. */
   features: Record<string, unknown>;
+  /** Request counters since start, for the admin host-status page. */
+  stats: { startedAt: number; requests: number; clientErrors: number; serverErrors: number };
 }
 
 export function createContext(config: Config, overrides: { blobs?: BlobStore } = {}): Ctx {
@@ -106,5 +108,6 @@ export function createContext(config: Config, overrides: { blobs?: BlobStore } =
     limits: createLimiters(config.rateLimits),
     authProviders: [],
     features: {},
+    stats: { startedAt: Date.now(), requests: 0, clientErrors: 0, serverErrors: 0 },
   };
 }

@@ -3,6 +3,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { z, ZodError } from 'zod';
 import { requireRole } from './acl';
 import * as admin from './admin';
+import { hostStatus } from './hoststatus';
 import { authenticate, login, logout, register } from './auth';
 import type { Ctx } from './context';
 import { AppError } from './errors';
@@ -169,6 +170,15 @@ const versionParam = (c: Context): number | undefined => {
 
 export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   const app = new Hono<Env>();
+
+  // Cheap request/error counters for the admin host-status page.
+  app.use('*', async (c, next) => {
+    await next();
+    ctx.stats.requests++;
+    const s = c.res.status;
+    if (s >= 500) ctx.stats.serverErrors++;
+    else if (s >= 400) ctx.stats.clientErrors++;
+  });
 
   const requireTus: MiddlewareHandler = async (c, next) => {
     if (c.req.method !== 'OPTIONS' && c.req.header('tus-resumable') !== TUS_VERSION) {
@@ -550,6 +560,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     return u;
   };
   app.get('/api/admin/overview', (c) => c.json(admin.overview(ctx, adminOnly(c))));
+  app.get('/api/admin/host', async (c) => c.json(await hostStatus(ctx, adminOnly(c))));
   app.get('/api/admin/users', (c) => c.json({ users: admin.listUsers(ctx, adminOnly(c)) }));
   app.post('/api/admin/users', async (c) => {
     const input = await body(

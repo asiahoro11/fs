@@ -13,5 +13,6 @@ export { openDb, one, all, run, tx, type DB } from './db';
 export * as uploads from './uploads';
 export * as quota from './quota';
 export * as admin from './admin';
+export { hostStatus, warningsFor, type HostStatus } from './hoststatus';
 export * as groups from './groups';
 export { loginExternal, startSession, type ExternalLogin } from './identity';

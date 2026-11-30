@@ -3,9 +3,10 @@ import { api, type AdminOverview, type AdminUser, type AuditEntry, type User } f
 import { formatDate, formatSize } from './format';
 import { useT } from './i18n';
 import { fromBytes, toBytes, type QuotaUnit } from './quotaUnits';
+import { HostTab } from './HostTab';
 import { ConfirmDialog, Icon, Modal, useToast } from './ui';
 
-type Tab = 'users' | 'audit' | 'overview';
+type Tab = 'users' | 'audit' | 'overview' | 'host';
 
 /** Back office for administrators: users, storage quotas, roles, account status, audit trail, maintenance. */
 export function AdminView({ me }: { me: User }) {
@@ -20,15 +21,16 @@ export function AdminView({ me }: { me: User }) {
         <h1>{t('admin')}</h1>
       </div>
       <div role="tablist" className="tabs admin-tabs">
-        {(['users', 'audit', 'overview'] as const).map((k) => (
+        {(['users', 'audit', 'overview', 'host'] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'active' : undefined} onClick={() => setTab(k)}>
-            {t(k === 'users' ? 'adminUsers' : k === 'audit' ? 'adminAudit' : 'adminOverview')}
+            {t(k === 'users' ? 'adminUsers' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : 'adminHost')}
           </button>
         ))}
       </div>
       {tab === 'users' && <UsersTab me={me} />}
       {tab === 'audit' && <AuditTab />}
       {tab === 'overview' && <OverviewTab />}
+      {tab === 'host' && <HostTab />}
     </div>
   );
 }

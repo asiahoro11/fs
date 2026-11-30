@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RateLimiter, admin, createApp, createContext, defaultConfig, files, loginExternal, type Ctx, type ExternalLogin, type User } from '../src';
+import { parseVmStat } from '../src/hoststatus';
+import { RateLimiter, admin, warningsFor, type HostStatus, createApp, createContext, defaultConfig, files, loginExternal, type Ctx, type ExternalLogin, type User } from '../src';
 
 let dir: string;
 let ctx: Ctx;
@@ -217,6 +218,102 @@ describe('admin console', () => {
     await patch(root, userId, { disabled: true });
     const o = await root.json('GET', '/api/admin/overview');
     expect(o).toMatchObject({ users: 2, admins: 1, disabled: 1, storedBytes: 5, blobs: 1, orphanedBlobs: 0, defaultQuotaBytes: 0, localLogin: true });
+  });
+});
+
+describe('host status', () => {
+  it('is for administrators only', async () => {
+    const root = await signup('root@example.com');
+    const user = await signup('user@example.com');
+    expect((await user.req('GET', '/api/admin/host')).status).toBe(403);
+    expect((await app.request('/api/admin/host')).status).toBe(401);
+    expect((await root.req('GET', '/api/admin/host')).status).toBe(200);
+  });
+
+  it('reports sane host, memory, disk, process and storage numbers', async () => {
+    const root = await signup('root@example.com');
+    await root.upload(root.rootId, 'a.txt', '0123456789');
+    const s = (await root.json('GET', '/api/admin/host')) as HostStatus;
+    expect(s.at).toBeGreaterThan(Date.now() - 10_000);
+    expect(s.host.cpuCount).toBeGreaterThan(0);
+    expect(s.host.hostname).toBeTruthy();
+    expect(s.host.load).toHaveLength(3);
+    expect(s.cpu.usagePct).toBeGreaterThanOrEqual(0);
+    expect(s.cpu.usagePct).toBeLessThanOrEqual(100);
+    expect(s.cpu.perCore).toHaveLength(s.host.cpuCount);
+    expect(s.memory.used).toBeLessThanOrEqual(s.memory.total);
+    expect(s.memory.used + s.memory.free).toBe(s.memory.total);
+    expect(s.disk).not.toBeNull();
+    expect(s.disk!.free).toBeLessThanOrEqual(s.disk!.total);
+    expect(s.process.node).toBe(process.version);
+    expect(s.process.pid).toBe(process.pid);
+    expect(s.process.rss).toBeGreaterThan(0);
+    expect(s.storage).toMatchObject({ blobBytes: 10, blobCount: 1 });
+    expect(s.storage.databaseBytes).toBeGreaterThan(0);
+    expect(s.checks.map((c) => [c.id, c.ok])).toEqual([['database', true], ['dataDir', true], ['blobStore', true]]);
+    expect(s.warnings.filter((w) => w.startsWith('check_failed'))).toEqual([]);
+  });
+
+  it('counts sessions, open uploads and requests', async () => {
+    const root = await signup('root@example.com');
+    const before = (await root.json('GET', '/api/admin/host')) as HostStatus;
+    expect(before.activity.activeSessions).toBeGreaterThanOrEqual(1);
+    await app.request('/api/me'); // 401
+    await app.request('/api/does-not-exist'); // 4xx
+    const after = (await root.json('GET', '/api/admin/host')) as HostStatus;
+    expect(after.activity.requests).toBeGreaterThan(before.activity.requests);
+    expect(after.activity.clientErrors).toBeGreaterThanOrEqual(before.activity.clientErrors + 2);
+    expect(after.activity.serverErrors).toBe(0);
+    ctx.db.prepare("INSERT INTO uploads(id,user_id,parent_id,name,mime,length,received,status,created_at,updated_at,expires_at) VALUES ('u1',(SELECT id FROM users LIMIT 1),'p','n','m',1,0,'uploading',1,1,9999999999999)").run();
+    expect(((await root.json('GET', '/api/admin/host')) as HostStatus).activity.openUploads).toBe(1);
+  });
+
+  it('turns a failing component into a warning rather than an error', async () => {
+    const root = await signup('root@example.com');
+    ctx.blobs.exists = async () => {
+      throw new Error('bucket unreachable');
+    };
+    const s = (await root.json('GET', '/api/admin/host')) as HostStatus;
+    expect(s.checks.find((c) => c.id === 'blobStore')).toMatchObject({ ok: false, detail: 'bucket unreachable' });
+    expect(s.warnings).toContain('check_failed_blobStore');
+  });
+
+  it('parses macOS vm_stat so reclaimable memory counts as available', () => {
+    const out = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               10000.
+Pages active:                            400000.
+Pages inactive:                          300000.
+Pages speculative:                         5000.
+Pages purgeable:                          20000.
+Pages wired down:                        100000.
+`;
+    expect(parseVmStat(out)).toBe((10000 + 300000 + 5000 + 20000) * 16384);
+    expect(parseVmStat('garbage')).toBeNull();
+    expect(parseVmStat('Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages wired down: 5.\n')).toBeNull(); // nothing available => fall back
+  });
+
+  it('warningsFor applies sensible thresholds', () => {
+    const base = {
+      host: { cpuCount: 4, load: [0.5, 0.5, 0.5] as [number, number, number] },
+      memory: { total: 100, used: 50, free: 50 },
+      disk: { path: '/', total: 100 * 1024 ** 3, free: 60 * 1024 ** 3 },
+      process: { eventLoopLagMs: { p50: 1, p99: 5, max: 9 } },
+      checks: [{ id: 'database' as const, ok: true, ms: 2 }],
+    } as unknown as Pick<HostStatus, 'host' | 'memory' | 'disk' | 'checks' | 'process'>;
+    expect(warningsFor(base)).toEqual([]);
+    const GB = 1024 ** 3;
+    const disk = (total: number, free: number) => ({ ...base, disk: { path: '/', total: total * GB, free: free * GB } });
+    expect(warningsFor(disk(100, 12))).toEqual(['disk_low']); // 12 % free
+    expect(warningsFor(disk(1000, 100))).toEqual(['disk_low']); // 10 % free
+    expect(warningsFor(disk(1000, 160))).toEqual([]); // 16 % and plenty of absolute space
+    expect(warningsFor(disk(20, 4))).toEqual(['disk_low']); // 20 % free, but under 5 GB
+    expect(warningsFor(disk(100, 3))).toEqual(['disk_critical']); // 3 % free
+    expect(warningsFor(disk(1000, 0.5))).toEqual(['disk_critical']); // under 1 GB
+    expect(warningsFor({ ...base, memory: { total: 100, used: 95, free: 5 } })).toEqual(['memory_high']);
+    expect(warningsFor({ ...base, host: { cpuCount: 4, load: [7, 3, 2] } as never })).toEqual(['load_high']);
+    expect(warningsFor({ ...base, process: { eventLoopLagMs: { p50: 1, p99: 400, max: 900 } } as never })).toEqual(['event_loop_lag']);
+    expect(warningsFor({ ...base, checks: [{ id: 'database', ok: true, ms: 900 }] })).toEqual(['database_slow']);
+    expect(warningsFor({ ...base, checks: [{ id: 'dataDir', ok: false, ms: null }] })).toEqual(['check_failed_dataDir']);
   });
 });
 

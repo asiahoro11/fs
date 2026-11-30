@@ -57,6 +57,18 @@ export interface RecoveryEntry {
   createdAt: number;
   baseVersion: number;
 }
+export interface HostStatus {
+  at: number;
+  host: { hostname: string; platform: string; release: string; arch: string; uptimeSec: number; cpuModel: string; cpuCount: number; load: [number, number, number] };
+  cpu: { usagePct: number; perCore: number[] };
+  memory: { total: number; used: number; free: number };
+  disk: { path: string; total: number; free: number } | null;
+  process: { pid: number; node: string; uptimeSec: number; rss: number; heapUsed: number; heapTotal: number; eventLoopLagMs: { p50: number; p99: number; max: number } };
+  storage: { databaseBytes: number; blobBytes: number; blobCount: number; stagingBytes: number };
+  activity: { activeSessions: number; openUploads: number; requests: number; clientErrors: number; serverErrors: number; sinceSec: number };
+  checks: Array<{ id: 'database' | 'dataDir' | 'blobStore'; ok: boolean; ms: number | null; detail?: string }>;
+  warnings: string[];
+}
 export interface AdminUser {
   id: string;
   email: string;
@@ -268,6 +280,7 @@ export const api = {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(href), 30_000);
   },
+  adminHost: () => request<HostStatus>('GET', '/api/admin/host'),
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
   adminCreateUser: (u: { email: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>
