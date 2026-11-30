@@ -4,12 +4,16 @@ By default `fs` keeps its metadata (users, folders, versions, permissions…) in
 `FS_DATABASE_URL` and it uses **PostgreSQL** instead. File *contents* are not affected: they stay in the blob store (local disk
 or S3).
 
-> **Status — read before relying on it.** The whole test suite (200+ tests) runs unchanged against **both** SQLite and
-> PostgreSQL, the latter through [PGlite](https://pglite.dev) (the real PostgreSQL engine running in-process), and the
-> SQLite→PostgreSQL copy is tested end to end. What has **not** been exercised by the authors is a *real PostgreSQL server over
-> the network*: the connection pool (`pg`), TLS, authentication, behaviour under real concurrent load, and the advisory locks on
-> a real server. Those paths are driven in tests through a pool-shaped stand-in only. Use the checklist at the end on your own
-> setup.
+> **Status.** The whole test suite (200+ tests) runs unchanged against SQLite, against PostgreSQL through
+> [PGlite](https://pglite.dev) (the real engine, in-process), and — verified once by the authors — against a **real
+> PostgreSQL 16.15 server over TCP** (Ubuntu 24.04, `pg` driver). On that same server a real SQLite installation was copied
+> over and used (old passwords, versions, share links, groups, quotas intact), 40 uploads at 20-way concurrency and 30
+> simultaneous versions of one file produced exactly the right rows, and killing every database connection of the running
+> server was survived without errors. That run found and fixed a real bug: **under parallel uploads the connection pool could
+> run dry and deadlock** (each caller borrowed a connection just to wait for the blob advisory lock); callers now queue inside
+> the process first. A regression test reproduces it. **Not covered by that run:** TLS (`sslmode=require`), a server on another
+> machine, PostgreSQL versions other than 16, very large data sets, and a restore from `pg_dump`. Use the checklist at the end
+> on your own setup.
 
 ## When to use it
 

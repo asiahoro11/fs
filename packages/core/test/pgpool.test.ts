@@ -94,3 +94,106 @@ describe('PostgresDb over a connection pool', () => {
     expect(log[0]!.match(/\[(\d+)\]/)![1]).not.toBe(String(7_243_001)); // not the writer-lock key
   });
 });
+
+/**
+ * A pool with a connection LIMIT and blocking advisory locks, like a real server. (The statements that matter here are not
+ * forwarded to PGlite; this stand-in is only for finding deadlocks, not for data semantics.)
+ */
+async function boundedPool(max: number) {
+  const lite = await PGlite.create({ parsers: { [types.INT8]: (v: string) => Number(v), [types.NUMERIC]: (v: string) => Number(v) } });
+  let chain: Promise<unknown> = Promise.resolve();
+  const data = (text: string, values?: unknown[]) => {
+    const r = chain.then(() => lite.query(text, values));
+    chain = r.catch(() => {});
+    return r.then((x) => ({ rows: x.rows, rowCount: x.affectedRows ?? 0 }));
+  };
+  let inUse = 0;
+  const waiters: Array<() => void> = [];
+  const held = new Map<unknown, symbol>(); // advisory key -> owner
+  const keyWaiters = new Map<unknown, Array<() => void>>();
+  const acquireConn = async () => {
+    if (inUse >= max) await new Promise<void>((r) => waiters.push(r));
+    inUse++;
+  };
+  const releaseConn = () => {
+    inUse--;
+    waiters.shift()?.();
+  };
+  const lockKey = async (key: unknown, owner: symbol) => {
+    while (held.has(key) && held.get(key) !== owner) await new Promise<void>((r) => keyWaiters.set(key, [...(keyWaiters.get(key) ?? []), r]));
+    held.set(key, owner);
+  };
+  const unlockKey = (key: unknown, owner: symbol) => {
+    if (held.get(key) === owner) {
+      held.delete(key);
+      for (const w of keyWaiters.get(key)?.splice(0) ?? []) w();
+    }
+  };
+  const mk = () => {
+    const owner = Symbol('conn');
+    const txKeys: unknown[] = [];
+    return {
+      owner,
+      async query(text: string, values?: unknown[]) {
+        if (/pg_advisory_xact_lock/.test(text)) { await lockKey(values![0], owner); txKeys.push(values![0]); return { rows: [], rowCount: 0 }; }
+        if (/pg_advisory_unlock/.test(text)) { unlockKey(values![0], owner); return { rows: [], rowCount: 0 }; }
+        if (/pg_advisory_lock/.test(text)) { await lockKey(values![0], owner); return { rows: [], rowCount: 0 }; }
+        if (/^\s*(COMMIT|ROLLBACK)/i.test(text)) { for (const k of txKeys.splice(0)) unlockKey(k, owner); return { rows: [], rowCount: 0 }; }
+        if (/^\s*BEGIN/i.test(text)) return { rows: [], rowCount: 0 };
+        return data(text, values);
+      },
+    };
+  };
+  const pool: PgPool = {
+    query: async (text, values) => {
+      await acquireConn(); // like pg: a pool-level query borrows a connection
+      try {
+        return await mk().query(text, values);
+      } finally {
+        releaseConn();
+      }
+    },
+    connect: async () => {
+      await acquireConn();
+      const c = mk();
+      return { query: c.query, release: releaseConn };
+    },
+    end: () => lite.close(),
+  };
+  return { pool, inUse: () => inUse };
+}
+
+describe('PostgresDb with a limited pool (regression: pool starvation)', () => {
+  it('many concurrent callers that hold a lock and then need more connections do not deadlock', async () => {
+    const { pool, inUse } = await boundedPool(3);
+    const db = postgresFromPool(pool);
+    await db.exec('CREATE TABLE t (n BIGINT)');
+    // the shape of an upload: hold the "blobs" lock, read through the pool, then open a transaction
+    const task = (i: number) =>
+      db.withLock('blobs', async () => {
+        await one(db, 'SELECT COUNT(*) AS c FROM t');
+        await db.transaction(async (tx) => void (await run(tx, 'INSERT INTO t(n) VALUES (?)', i)));
+      });
+    await Promise.all(Array.from({ length: 25 }, (_, i) => task(i)));
+    expect((await one<{ c: number }>(db, 'SELECT COUNT(*) AS c FROM t'))!.c).toBe(25);
+    expect(inUse()).toBe(0);
+  }, 10_000);
+
+  it('many concurrent transactions plus plain reads finish, and never use more connections than the pool has', async () => {
+    const { pool, inUse } = await boundedPool(2);
+    const db = postgresFromPool(pool);
+    await db.exec('CREATE TABLE t (n BIGINT)');
+    let peak = 0;
+    const work = Array.from({ length: 30 }, (_, i) =>
+      i % 3 === 0
+        ? one(db, 'SELECT COUNT(*) AS c FROM t').then(() => void (peak = Math.max(peak, inUse())))
+        : db.transaction(async (tx) => {
+            peak = Math.max(peak, inUse());
+            await run(tx, 'INSERT INTO t(n) VALUES (?)', i);
+          }),
+    );
+    await Promise.all(work);
+    expect((await one<{ c: number }>(db, 'SELECT COUNT(*) AS c FROM t'))!.c).toBe(20);
+    expect(peak).toBeLessThanOrEqual(2);
+  }, 10_000);
+});

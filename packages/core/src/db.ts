@@ -155,6 +155,13 @@ const lockKey = (name: string) => {
 
 class PostgresDb implements Db {
   readonly dialect = 'postgres' as const;
+  /**
+   * Wait in line IN THIS PROCESS before borrowing a connection to wait for a database lock. Otherwise N callers each borrow a
+   * connection and block on the lock, the pool runs dry, and the one holding the lock can never borrow the connection it needs
+   * to finish (a deadlock seen under 20 parallel uploads). Now at most one connection per process waits on each lock.
+   */
+  private readonly writers = new Mutex();
+  private readonly named = new Map<string, Mutex>();
   constructor(private readonly pool: PgPool) {}
 
   private static async q<T>(c: PgConn, sql: string, params: Param[]): Promise<QueryResult<T>> {
@@ -183,7 +190,10 @@ class PostgresDb implements Db {
   async exec(sql: string): Promise<void> {
     await this.pool.query(sql);
   }
-  async transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
+  transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
+    return this.writers.run(() => this.runTransaction(fn));
+  }
+  private async runTransaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
     const c = await this.pool.connect();
     try {
       await c.query('BEGIN');
@@ -199,7 +209,12 @@ class PostgresDb implements Db {
       c.release();
     }
   }
-  async withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    let queue = this.named.get(name);
+    if (!queue) this.named.set(name, (queue = new Mutex()));
+    return queue.run(() => this.runLocked(name, fn));
+  }
+  private async runLocked<T>(name: string, fn: () => Promise<T>): Promise<T> {
     const c = await this.pool.connect();
     const key = lockKey(name);
     try {
