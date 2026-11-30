@@ -28,6 +28,8 @@ Text, Markdown, CSV and source code keep using the built-in text editor.
 | `FS_ONLYOFFICE_FS_URL` | no | Overrides the above when Document Server must use a different address (e.g. `http://host.docker.internal:3000`). |
 | `FS_ONLYOFFICE_INTERNAL_URL` | no | How **`fs` reaches Document Server** to fetch saved files, when that differs from the public URL (e.g. `http://documentserver`). Defaults to `FS_ONLYOFFICE_URL`. |
 | `FS_ONLYOFFICE_MAX_MB` | no | Largest document opened or saved (default 100). |
+| `FS_ONLYOFFICE_RECOVERY_DAYS` | no | How long edits held in the recovery area are kept (default 30). |
+| `FS_ONLYOFFICE_RECOVERY_MAX_MB` | no | Total size of the recovery area (default 1024); beyond it Document Server is told to retry instead. |
 | `FS_ONLYOFFICE_JWT_HEADER` | no | Header Document Server puts its JWT in (default `Authorization`). Must match its `JWT_HEADER`. |
 | `FS_ONLYOFFICE_ALLOW_INSECURE_HTTP` | no | Allows `http://` URLs. Local testing only. |
 
@@ -66,14 +68,19 @@ open or save arbitrary URLs.**
 - **No silent overwrite.** If someone else saved another version while the session was open (e.g. by uploading),
   the edits are kept as a *conflict copy* next to the file — `Report (conflict 2026-11-30 22.15).docx` — and the
   newer version is left alone. A retried callback is idempotent (identical content is a no-op).
-- If a save cannot be completed (quota exceeded, file trashed, permission removed, Document Server unreachable) the
-  callback answers an error so Document Server keeps the edits and retries instead of dropping them.
+- **Edits are never dropped.** If the edited file arrived but cannot be stored (quota exceeded, file trashed or deleted,
+  edit permission removed), `fs` **keeps it in a recovery area** on local disk (`<data dir>/recovery`), tells Document
+  Server the save succeeded, and shows it under *Unsaved edits* in the sidebar. The editor, the drive owner and
+  administrators can **Save now** (once the cause is fixed — it still goes through quota, permission and conflict
+  checks), **Download** the held file, or **Discard** it. Held edits expire after `FS_ONLYOFFICE_RECOVERY_DAYS`.
+  If the failure is on Document Server's side (unreachable, error, file too large) the callback answers an error so
+  Document Server keeps the edits and retries.
 
 ### Not supported / limitations
 
 - **Public share links** are not wired to the office editor (view or edit); sign in to open Office files.
-- No in-app **recovery UI** for edits Document Server still holds after a failed save: ask whoever runs
-  Document Server to check its logs; fixing the cause (e.g. free quota) lets its retries succeed.
+- The recovery area only holds edits that **reached** `fs`. If Document Server itself could not deliver them, they stay
+  in its own cache: ask whoever runs it to check its logs.
 - Legacy formats (`.doc .xls .ppt .rtf`) and **PDF are view-only**: saving them back would need a format
   conversion. Convert them in the editor (Save as) and upload the result.
 - Co-editing connections are capped by Document Server's own license (Community Edition: **20 simultaneous
@@ -115,8 +122,8 @@ fs ──▶ Document Server        downloads the edited file            (FS_ONL
 6. While a session is open, upload a new version of the same file from the file list, then close the document:
    a *conflict copy* appears and your upload is untouched.
 7. As a *viewer*: the file opens read-only and cannot be changed.
-8. Set a tiny quota for the editing user and repeat step 4: nothing is saved, the `fs` log shows the
-   quota error, and the document stays open in Document Server's cache (restore quota and retry).
+8. Set a tiny quota for the editing user and repeat step 4: no version is created, the `fs` log says the edit was kept
+   in the recovery area, and *Unsaved edits* appears in the sidebar. Restore the quota and press *Save now*.
 9. Wrong `JWT_SECRET` on one side: opening or saving must fail (that's the protection working).
 10. Restart Document Server mid-edit and confirm nothing is lost on reconnect; check disk use of its `Data` volume.
 

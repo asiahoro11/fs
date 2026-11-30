@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { RateLimiter, createApp, createContext, defaultConfig, type Ctx } from '@fs/core';
+import { existsSync } from 'node:fs';
 import { officeConfigFromEnv, officePlugin, signJwt, verifyJwt, type OfficeConfig } from '../src';
+import { recoveryFile, sweep } from '../src/recovery';
 
 const SECRET = 's'.repeat(40);
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -58,6 +60,8 @@ beforeEach(() => {
     jwtSecret: SECRET,
     jwtHeader: 'Authorization',
     maxBytes: 1024 * 1024,
+    recoveryDays: 30,
+    recoveryMaxBytes: 10 * 1024 * 1024,
   };
   app = createApp(ctx, [officePlugin(cfg)]);
 });
@@ -326,20 +330,25 @@ describe('save callback', () => {
     expect((await second.a.json('GET', `/api/nodes/${second.a.rootId}/children`)).children).toHaveLength(1);
   });
 
-  it('reports failure (error 1) so edits are not silently lost: quota, size, permission, trash, unreachable server', async () => {
+  it('answers error 1 (so Document Server keeps and retries) when the failure is on its side: size, errors, unreachable', async () => {
     const { a, id, key, cbUrl } = await opened();
-    const admin = await signup('root@example.com');
-    void admin;
-    // size cap
     dsReply = { status: 200, body: Buffer.alloc(cfg.maxBytes + 1) };
     expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
-    // Document Server error
     dsReply = { status: 500, body: 'boom' };
     expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
-    // quota
+    cfg.internalUrl = 'http://127.0.0.1:1';
+    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
+    expect(await a.text(id)).toBe('v1 bytes');
+    expect((await a.json('GET', '/api/office/recovery')).entries).toEqual([]); // nothing was received, so nothing is held
+  });
+
+  it('takes custody of edits it cannot store (quota, rights removed, trashed) instead of dropping them', async () => {
+    await signup('root@example.com'); // the first account is the administrator; the people below are ordinary users
+    const { a, id, key, cbUrl } = await opened();
+    // quota full
     dsReply = { status: 200, body: 'x'.repeat(100) };
     ctx.db.prepare('UPDATE users SET quota_bytes = 50 WHERE id = ?').run(a.id);
-    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
+    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 0 }); // acknowledged: we hold it now
     expect(await a.text(id)).toBe('v1 bytes');
     ctx.db.prepare('UPDATE users SET quota_bytes = NULL WHERE id = ?').run(a.id);
     // editor rights removed mid-session
@@ -347,15 +356,118 @@ describe('save callback', () => {
     await a.json('PUT', `/api/nodes/${id}/permissions`, { email: 'b@example.com', role: 'editor' });
     const bc = await openConfig(b, id);
     await a.req('DELETE', `/api/nodes/${id}/permissions/${b.id}`);
-    expect(await (await callbackFor(bc.config.editorConfig.callbackUrl, bc.config.document.key).send()).json()).toEqual({ error: 1 });
+    expect(await (await callbackFor(bc.config.editorConfig.callbackUrl, bc.config.document.key).send()).json()).toEqual({ error: 0 });
     // trashed while editing
-    await a.req('DELETE', `/api/nodes/${id}`);
-    expect(await (await callbackFor(cbUrl, key).send()).json()).toEqual({ error: 1 });
-    // Document Server unreachable
-    cfg.internalUrl = 'http://127.0.0.1:1';
-    const fresh = await opened('c@example.com');
-    expect(await (await callbackFor(fresh.cbUrl, fresh.key).send()).json()).toEqual({ error: 1 });
+    const c = await signup('c@example.com');
+    const cid = await c.upload('Gone.docx', 'g');
+    const cc = await openConfig(c, cid);
+    await c.req('DELETE', `/api/nodes/${cid}`);
+    expect(await (await callbackFor(cc.config.editorConfig.callbackUrl, cc.config.document.key).send()).json()).toEqual({ error: 0 });
+
+    const mine = (await a.json('GET', '/api/office/recovery')).entries as Array<{ name: string; reason: string }>;
+    expect(mine.map((e) => e.reason).sort()).toEqual(['forbidden', 'quota_exceeded']); // a's own session + b's, a is the drive owner
+    expect(mine.every((e) => e.name === 'Report.docx')).toBe(true);
+    expect(((await c.json('GET', '/api/office/recovery')).entries as Array<{ reason: string }>).map((e) => e.reason)).toEqual(['not_found']);
   });
+});
+
+describe('recovery area', () => {
+  async function held(email = 'a@example.com') {
+    const a = await signup(email);
+    const id = await a.upload('Report.docx', 'v1 bytes');
+    const c = await openConfig(a, id);
+    dsReply = { status: 200, body: 'held edit bytes' };
+    ctx.db.prepare('UPDATE users SET quota_bytes = 5 WHERE id = ?').run(a.id);
+    await callbackFor(c.config.editorConfig.callbackUrl, c.config.document.key).send();
+    ctx.db.prepare('UPDATE users SET quota_bytes = NULL WHERE id = ?').run(a.id);
+    const entry = ((await a.json('GET', '/api/office/recovery')).entries as Array<{ id: string }>)[0]!;
+    return { a, id, entry };
+  }
+
+  it('is private: the editor, the drive owner and admins see an entry; nobody else does', async () => {
+    const root = await signup('root@example.com'); // first account = admin
+    const { a, id, entry } = await held();
+    const guest = await signup('guest@example.com');
+    const stranger = await signup('stranger@example.com');
+    await a.json('PUT', `/api/nodes/${id}/permissions`, { email: 'guest@example.com', role: 'editor' });
+    // guest holds a session of their own, then loses their rights -> owner (a) and admin (root) can see it
+    const gc = await openConfig(guest, id);
+    await a.req('DELETE', `/api/nodes/${id}/permissions/${guest.id}`);
+    ctx.db.prepare('UPDATE users SET quota_bytes = NULL').run();
+    await callbackFor(gc.config.editorConfig.callbackUrl, gc.config.document.key).send();
+
+    expect(((await guest.json('GET', '/api/office/recovery')).entries as unknown[]).length).toBe(1);
+    expect(((await stranger.json('GET', '/api/office/recovery')).entries as unknown[]).length).toBe(0);
+    expect(((await root.json('GET', '/api/office/recovery')).entries as unknown[]).length).toBe(2);
+    for (const [m, p] of [['GET', `/api/office/recovery/${entry.id}/file`], ['POST', `/api/office/recovery/${entry.id}/retry`], ['DELETE', `/api/office/recovery/${entry.id}`]] as const) {
+      expect((await stranger.req(m, p)).status, `${m} ${p}`).toBe(404);
+    }
+    expect((await app.request(`/api/office/recovery/${entry.id}/file`)).status).toBe(401);
+  });
+
+  it('lets you download the held bytes exactly', async () => {
+    const { a, entry } = await held();
+    const res = await a.req('GET', `/api/office/recovery/${entry.id}/file`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('held edit bytes');
+    expect(res.headers.get('content-disposition')).toMatch(/Report\.docx/);
+  });
+
+  it('retries: still refused while the cause remains, saved (and removed from the list) once it is fixed', async () => {
+    const { a, id, entry } = await held();
+    ctx.db.prepare('UPDATE users SET quota_bytes = 5 WHERE id = ?').run(a.id);
+    const still = await a.req('POST', `/api/office/recovery/${entry.id}/retry`);
+    expect(still.status).toBe(507);
+    expect(((await a.json('GET', '/api/office/recovery')).entries as unknown[]).length).toBe(1);
+    ctx.db.prepare('UPDATE users SET quota_bytes = NULL WHERE id = ?').run(a.id);
+    expect((await a.req('POST', `/api/office/recovery/${entry.id}/retry`)).status).toBe(204);
+    expect(await a.text(id)).toBe('held edit bytes');
+    expect((await a.json('GET', `/api/nodes/${id}/versions`)).versions[0].comment).toBe('Recovered edit (OnlyOffice)');
+    expect((await a.json('GET', '/api/office/recovery')).entries).toEqual([]);
+    expect(existsSync(recoveryFile(ctx, entry.id))).toBe(false);
+  });
+
+  it('retry keeps a newer version safe (conflict copy) and refuses while the file is in the trash', async () => {
+    const { a, id, entry } = await held();
+    await a.upload('Report.docx', 'newer upload meanwhile');
+    await a.req('DELETE', `/api/nodes/${id}`);
+    expect((await a.req('POST', `/api/office/recovery/${entry.id}/retry`)).status).toBe(404); // restore it first
+    await a.req('POST', `/api/nodes/${id}/restore`);
+    expect((await a.req('POST', `/api/office/recovery/${entry.id}/retry`)).status).toBe(204);
+    expect(await a.text(id)).toBe('newer upload meanwhile'); // untouched
+    const kids = (await a.json('GET', `/api/nodes/${a.rootId}/children`)).children as Array<{ id: string; name: string }>;
+    const copy = kids.find((n) => /\(conflict /.test(n.name));
+    expect(await a.text(copy!.id)).toBe('held edit bytes');
+  });
+
+  it('discards on request, expires by age, and refuses to grow past its size limit', async () => {
+    const { a, entry } = await held();
+    expect((await a.req('DELETE', `/api/office/recovery/${entry.id}`)).status).toBe(204);
+    expect(existsSync(recoveryFile(ctx, entry.id))).toBe(false);
+    expect((await a.json('GET', '/api/office/recovery')).entries).toEqual([]);
+
+    const second = await held('b@example.com');
+    ctx.db.prepare('UPDATE office_recovery SET created_at = ?').run(Date.now() - 40 * 86_400_000);
+    expect(await sweep(ctx, 30)).toBe(1);
+    expect(existsSync(recoveryFile(ctx, second.entry.id))).toBe(false);
+
+    cfg.recoveryMaxBytes = 10; // smaller than the next held edit
+    const third = await signup('c@example.com');
+    const tid = await third.upload('Big.docx', 'x');
+    const tc = await openConfig(third, tid);
+    dsReply = { status: 200, body: 'this edit is longer than ten bytes' };
+    ctx.db.prepare('UPDATE users SET quota_bytes = 1 WHERE id = ?').run(third.id);
+    expect(await (await callbackFor(tc.config.editorConfig.callbackUrl, tc.config.document.key).send()).json()).toEqual({ error: 1 });
+  });
+});
+
+describe('save callback (continued)', () => {
+  async function opened(email = 'a@example.com', content = 'v1 bytes') {
+    const a = await signup(email);
+    const id = await a.upload('Report.docx', content);
+    const c = await openConfig(a, id);
+    return { a, id, key: c.config.document.key as string, cbUrl: c.config.editorConfig.callbackUrl as string };
+  }
 
   it('credits the last editor from the session, and checks that they may still edit', async () => {
     const { a, id, key, cbUrl } = await opened();

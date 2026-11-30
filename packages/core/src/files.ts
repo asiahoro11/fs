@@ -120,6 +120,12 @@ function conflict(err: unknown): never {
 
 // ---------------------------------------------------------------- read
 
+/** Minimal facts about a node WITHOUT any permission check, for integrations holding their own authorisation. */
+export function nodeMeta(ctx: Ctx, id: string): { id: string; name: string; parent_id: string | null; owner_id: string; deleted: boolean; mime: string | null } | null {
+  const r = one<NodeJoinRow>(ctx.db, `${NODE_SELECT} WHERE n.id = ?`, id);
+  return r ? { id: r.id, name: r.name, parent_id: r.parent_id, owner_id: r.owner_id, deleted: r.deleted_at !== null, mime: r.mime } : null;
+}
+
 export function getNode(ctx: Ctx, user: User, id: string): NodeDto {
   requireRole(ctx, user.id, id, 'viewer');
   return nodeDtoById(ctx, id, effectiveRole(ctx, user.id, id));

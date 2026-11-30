@@ -9,7 +9,7 @@ export * as auth from './auth';
 export type { User, NodeRow, VersionRow } from './types';
 export type { Role } from './acl';
 export { requireRole, effectiveRole, atLeast } from './acl';
-export { openDb } from './db';
+export { openDb, one, all, run, tx, type DB } from './db';
 export * as uploads from './uploads';
 export * as quota from './quota';
 export * as admin from './admin';

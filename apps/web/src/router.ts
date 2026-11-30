@@ -6,6 +6,7 @@ export type Route =
   | { page: 'trash' }
   | { page: 'groups' }
   | { page: 'admin' }
+  | { page: 'recovery' }
   | { page: 'edit'; id: string }
   | { page: 'public'; token: string };
 
@@ -16,6 +17,7 @@ export function parse(path: string): Route {
   if (seg[0] === 'trash') return { page: 'trash' };
   if (seg[0] === 'groups') return { page: 'groups' };
   if (seg[0] === 'admin') return { page: 'admin' };
+  if (seg[0] === 'recovery') return { page: 'recovery' };
   if (seg[0] === 'edit' && seg[1]) return { page: 'edit', id: seg[1] };
   if (seg[0] === 's' && seg[1]) return { page: 'public', token: seg[1] };
   return { page: 'folder', id: null };

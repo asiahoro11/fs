@@ -10,9 +10,20 @@ export interface OfficeConfig {
   jwtSecret: string;
   jwtHeader: string;
   maxBytes: number;
+  /** Held edits older than this are deleted. */
+  recoveryDays: number;
+  /** Total size of the recovery area; beyond it Document Server is told to retry instead. */
+  recoveryMaxBytes: number;
 }
 
 type Env = Record<string, string | undefined>;
+
+function positive(v: string | undefined, def: number, name: string): number {
+  if (v === undefined || v === '') return def;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`${name} must be a positive number`);
+  return n;
+}
 
 const trimSlash = (u: string) => u.replace(/\/+$/, '');
 const isUrl = (u: string) => /^https?:\/\/[^/\s]+/i.test(u);
@@ -44,5 +55,7 @@ export function officeConfigFromEnv(env: Env): OfficeConfig | undefined {
     jwtSecret,
     jwtHeader: env.FS_ONLYOFFICE_JWT_HEADER || 'Authorization',
     maxBytes: Math.round(maxMb * 1024 * 1024),
+    recoveryDays: positive(env.FS_ONLYOFFICE_RECOVERY_DAYS, 30, 'FS_ONLYOFFICE_RECOVERY_DAYS'),
+    recoveryMaxBytes: Math.round(positive(env.FS_ONLYOFFICE_RECOVERY_MAX_MB, 1024, 'FS_ONLYOFFICE_RECOVERY_MAX_MB') * 1024 * 1024),
   };
 }

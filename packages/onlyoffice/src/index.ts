@@ -10,6 +10,7 @@ import { AppError, atLeast, auth, clientIp, effectiveRole, files, type Ctx, type
 import { officeConfigFromEnv, type OfficeConfig } from './config';
 import { OFFICE_EDIT_EXTENSIONS, OFFICE_VIEW_EXTENSIONS, extensionOf, officeFormat } from './formats';
 import { signJwt, verifyJwt } from './jwt';
+import { HOLDABLE_STATUSES, getFor, holdFile, listFor, recoveryFile, removeEntry, sweep } from './recovery';
 
 export { officeConfigFromEnv, type OfficeConfig } from './config';
 export { signJwt, verifyJwt } from './jwt';
@@ -60,6 +61,39 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
   return {
     name: 'onlyoffice',
     setup(ctx: Ctx, app: Hono<Env>) {
+      // Held edits that could not be saved yet (see recovery.ts). Visible to the editor, the drive owner and admins.
+      app.get('/api/office/recovery', (c) => c.json({ entries: listFor(ctx, c.get('user')) }));
+      app.get('/api/office/recovery/:id/file', (c) => {
+        const r = getFor(ctx, c.get('user'), c.req.param('id'));
+        return new Response(Readable.toWeb(createReadStream(recoveryFile(ctx, r.id))) as ReadableStream, {
+          headers: {
+            'Content-Type': r.mime,
+            'Content-Length': String(r.size),
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.node_name)}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store',
+          },
+        });
+      });
+      app.post('/api/office/recovery/:id/retry', async (c) => {
+        const user = c.get('user');
+        const r = getFor(ctx, user, c.req.param('id'));
+        const meta = files.nodeMeta(ctx, r.node_id);
+        if (!meta || meta.deleted || meta.parent_id === null) throw new AppError(404, 'not_found', 'The file no longer exists. Restore it from the trash first, or download the held copy');
+        const { version } = files.openDownload(ctx, user, r.node_id);
+        await store(ctx, user, { id: meta.id, parent_id: meta.parent_id, name: meta.name }, r.mime, r.base_version, version.version_no, recoveryFile(ctx, r.id), 'Recovered edit (OnlyOffice)');
+        await removeEntry(ctx, r.id);
+        return c.body(null, 204);
+      });
+      app.delete('/api/office/recovery/:id', async (c) => {
+        await removeEntry(ctx, getFor(ctx, c.get('user'), c.req.param('id')).id);
+        return c.body(null, 204);
+      });
+      // Expire old held edits (now, then hourly).
+      const expire = () => sweep(ctx, cfg.recoveryDays).catch((e) => console.error('[onlyoffice] recovery sweep failed', e));
+      void expire();
+      setInterval(expire, 3600_000).unref();
+
       // GET /api/nodes/:id/office-config — the signed editor configuration for the signed-in user.
       app.get('/api/nodes/:id/office-config', (c) => {
         const user = c.get('user');
@@ -157,27 +191,42 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
   };
 }
 
-/** Download the edited file from Document Server and store it as a new version (or a conflict copy). */
+/**
+ * Store a file as the next version of `node`, or as a conflict copy if the file moved on since `baseVersion`.
+ * Used for fresh edits from Document Server and for retrying held ones.
+ */
+async function store(
+  ctx: Ctx,
+  actor: User,
+  node: { id: string; parent_id: string; name: string },
+  mime: string,
+  baseVersion: number,
+  currentVersion: number,
+  path: string,
+  comment = 'Edited online (OnlyOffice)',
+): Promise<void> {
+  try {
+    await files.uploadFile(ctx, actor, node.parent_id, node.name, createReadStream(path), {
+      mime,
+      comment,
+      expect: { nodeId: node.id, version: baseVersion },
+    });
+  } catch (e) {
+    if (!(e instanceof AppError) || e.code !== 'version_conflict') throw e;
+    // Someone saved another version while this session was open. Do not overwrite theirs: keep the edits as a copy.
+    await files.uploadFile(ctx, actor, node.parent_id, conflictName(node.name), createReadStream(path), {
+      mime,
+      comment: `Conflict copy: edited online from version ${baseVersion} while version ${currentVersion} existed`,
+    });
+  }
+}
+
+/** Download the edited file from Document Server and store it as a new version (or a conflict copy, or hold it). */
 async function saveEdited(
   ctx: Ctx,
   cfg: OfficeConfig,
   a: { nodeId: string; baseVersion: number; tokenUserId: string; data: Record<string, unknown> },
 ): Promise<void> {
-  // The last editor is credited when they still may edit; otherwise the person whose session this is.
-  const editors = Array.isArray(a.data.users) ? a.data.users.map(String) : [];
-  const candidates = [editors.at(-1), a.tokenUserId].filter((x): x is string => !!x);
-  let actor: User | null = null;
-  for (const id of candidates) {
-    const u = auth.userById(ctx, id);
-    if (u && atLeast(effectiveRole(ctx, u.id, a.nodeId), 'editor')) {
-      actor = u;
-      break;
-    }
-  }
-  if (!actor) throw new AppError(403, 'forbidden', 'Nobody in this session may still edit the file');
-  const { node, version } = files.openDownload(ctx, actor, a.nodeId); // current state; 404 if trashed/deleted
-  if (node.parent_id === null) throw new AppError(400, 'not_a_file');
-
   // Never fetch an arbitrary address: keep only the PATH from the callback and use OUR configured host.
   let target: URL;
   try {
@@ -203,20 +252,42 @@ async function saveEdited(
     });
     await pipeline(Readable.fromWeb(res.body as never), cap, createWriteStream(tmp, { mode: 0o600 }));
 
-    const mime = version.mime;
+    // From here on we HAVE the bytes. If the destination refuses them for a reason that is not Document Server's
+    // fault, keep them for recovery instead of making Document Server hold them indefinitely.
+    const meta = files.nodeMeta(ctx, a.nodeId);
     try {
-      await files.uploadFile(ctx, actor, node.parent_id, node.name, createReadStream(tmp), {
-        mime,
-        comment: 'Edited online (OnlyOffice)',
-        expect: { nodeId: node.id, version: a.baseVersion },
-      });
+      // The last editor is credited when they still may edit; otherwise the person whose session this is.
+      const editors = Array.isArray(a.data.users) ? a.data.users.map(String) : [];
+      let actor: User | null = null;
+      for (const id of [editors.at(-1), a.tokenUserId].filter((x): x is string => !!x)) {
+        const u = auth.userById(ctx, id);
+        if (u && atLeast(effectiveRole(ctx, u.id, a.nodeId), 'editor')) {
+          actor = u;
+          break;
+        }
+      }
+      if (!meta || meta.deleted || meta.parent_id === null) throw new AppError(404, 'not_found', 'The file no longer exists');
+      if (!actor) throw new AppError(403, 'forbidden', 'Nobody in this session may still edit the file');
+      const { version } = files.openDownload(ctx, actor, a.nodeId); // current state
+      await store(ctx, actor, { id: meta.id, parent_id: meta.parent_id, name: meta.name }, version.mime, a.baseVersion, version.version_no, tmp);
     } catch (e) {
-      if (!(e instanceof AppError) || e.code !== 'version_conflict') throw e;
-      // Someone saved another version while this session was open. Do not overwrite theirs: keep the edits as a copy.
-      await files.uploadFile(ctx, actor, node.parent_id, conflictName(node.name), createReadStream(tmp), {
-        mime,
-        comment: `Conflict copy: edited online from version ${a.baseVersion} while version ${version.version_no} existed`,
-      });
+      if (!(e instanceof AppError) || !HOLDABLE_STATUSES.has(e.status)) throw e;
+      await holdFile(
+        ctx,
+        { maxBytes: cfg.recoveryMaxBytes },
+        {
+          nodeId: a.nodeId,
+          name: meta?.name ?? `recovered-${a.nodeId.slice(0, 8)}`,
+          ownerId: meta?.owner_id ?? a.tokenUserId,
+          userId: a.tokenUserId,
+          baseVersion: a.baseVersion,
+          mime: meta?.mime ?? 'application/octet-stream',
+          reason: e.code,
+          size,
+        },
+        tmp,
+      );
+      console.error(`[onlyoffice] edits for ${a.nodeId} could not be saved (${e.code}); kept in the recovery area`);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

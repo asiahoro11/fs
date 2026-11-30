@@ -49,6 +49,14 @@ export interface AuthProviders {
   registration: boolean;
   providers: Array<{ id: string; type: 'oidc' | 'ldap'; label: string }>;
 }
+export interface RecoveryEntry {
+  id: string;
+  name: string;
+  reason: string;
+  size: number;
+  createdAt: number;
+  baseVersion: number;
+}
 export interface AdminUser {
   id: string;
   email: string;
@@ -245,6 +253,21 @@ export const api = {
     request<{ grant: GroupGrantDto }>('PUT', `/api/nodes/${id}/group-permissions`, { groupId, role }),
   revokeGroup: (id: string, groupId: string) => request<void>('DELETE', `/api/nodes/${id}/group-permissions/${groupId}`),
 
+  recovery: () => request<{ entries: RecoveryEntry[] }>('GET', '/api/office/recovery'),
+  recoveryRetry: (id: string) => request<void>('POST', `/api/office/recovery/${id}/retry`),
+  recoveryDiscard: (id: string) => request<void>('DELETE', `/api/office/recovery/${id}`),
+  recoveryDownload: async (id: string, name: string) => {
+    const res = await fetch(`/api/office/recovery/${id}/file`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw await toError(res);
+    const href = URL.createObjectURL(await res.blob());
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 30_000);
+  },
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
   adminCreateUser: (u: { email: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>

@@ -169,6 +169,22 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX admin_audit_at ON admin_audit(at);
   `,
+  /* 7: edits Document Server delivered that could not be stored as a version yet (kept for recovery) */ `
+  CREATE TABLE office_recovery (
+    id TEXT PRIMARY KEY,
+    node_id TEXT NOT NULL,
+    node_name TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    base_version INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mime TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX office_recovery_user ON office_recovery(user_id);
+  CREATE INDEX office_recovery_owner ON office_recovery(owner_id);
+  `,
 ];
 
 export function openDb(path: string): DB {

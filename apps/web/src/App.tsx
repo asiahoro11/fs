@@ -3,8 +3,9 @@ import { api, hasToken, setToken, setUnauthorizedHandler, type Storage, type Use
 import { AdminView } from './AdminView';
 import { EditorView } from './EditorView';
 import type { Features } from './editors';
-import { FeaturesProvider } from './features';
+import { FeaturesProvider, useFeatures } from './features';
 import { GroupsView } from './GroupsView';
+import { RecoveryView } from './RecoveryView';
 import { FolderView, SharedView, TrashView } from './Files';
 import { useT } from './i18n';
 import { Login } from './Login';
@@ -79,6 +80,7 @@ export function App() {
         {route.page === 'shared' && <SharedView />}
         {route.page === 'trash' && <TrashView />}
         {route.page === 'groups' && <GroupsView user={user} />}
+        {route.page === 'recovery' && <RecoveryView onChanged={() => window.dispatchEvent(new Event('fs:recovery-changed'))} />}
         {route.page === 'admin' && (user.isAdmin ? <AdminView me={user} /> : <p className="empty">{t('forbiddenPage')}</p>)}
         {route.page === 'edit' && <EditorView key={route.id} id={route.id} />}
       </Shell>
@@ -121,8 +123,34 @@ function StorageMeter() {
   );
 }
 
+/** How many held Office edits need attention (0 when the office integration is off). */
+function useRecoveryCount(enabled: boolean): number {
+  const path = usePath();
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    const load = () =>
+      api
+        .recovery()
+        .then((r) => live && setN(r.entries.length))
+        .catch(() => {});
+    void load();
+    const timer = setInterval(load, 60_000);
+    window.addEventListener('fs:recovery-changed', load);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener('fs:recovery-changed', load);
+    };
+  }, [enabled, path]);
+  return n;
+}
+
 function Shell({ user, onLogout, children }: { user: User; onLogout: () => void; children: React.ReactNode }) {
   const { t } = useT();
+  const features = useFeatures();
+  const held = useRecoveryCount(!!features.office);
   const path = usePath();
   const route = parse(path);
   const items: Array<{ to: string; label: string; icon: IconName; active: boolean }> = [
@@ -130,6 +158,7 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
     { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared' },
     { to: '/groups', label: t('groups'), icon: 'group', active: route.page === 'groups' },
     { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash' },
+    ...(held > 0 ? [{ to: '/recovery', label: `${t('recovery')} (${held})`, icon: 'alert' as IconName, active: route.page === 'recovery' }] : []),
     ...(user.isAdmin ? [{ to: '/admin', label: t('admin'), icon: 'settings' as IconName, active: route.page === 'admin' }] : []),
   ];
   return (
