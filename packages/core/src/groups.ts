@@ -12,6 +12,14 @@ export interface GroupDto {
   name: string;
   ownerId: string;
   isOwner: boolean;
+  /** Distinct people who get this group's access: direct members plus everyone in nested groups. */
+  memberCount: number;
+  directMembers: number;
+  subgroupCount: number;
+}
+export interface SubgroupDto {
+  id: string;
+  name: string;
   memberCount: number;
 }
 export interface MemberDto {
@@ -21,6 +29,7 @@ export interface MemberDto {
 }
 export interface GroupDetailDto extends GroupDto {
   members: MemberDto[];
+  subgroups: SubgroupDto[];
 }
 
 interface GroupRow {
@@ -51,12 +60,30 @@ function ownedGroup(ctx: Ctx, user: User, groupId: string): GroupRow {
   return g;
 }
 
+/** This group plus every group nested (at any depth) inside it. */
+const DESCENDANTS = `WITH RECURSIVE d(id) AS (
+    SELECT ?1
+    UNION
+    SELECT gg.child_group_id FROM group_groups gg JOIN d ON gg.parent_group_id = d.id
+  ) SELECT id FROM d`;
+
+/** Distinct people reached through a group, nesting included. */
+export function effectiveMemberCount(ctx: Ctx, groupId: string): number {
+  return one<{ n: number }>(
+    ctx.db,
+    `SELECT COUNT(DISTINCT user_id) AS n FROM group_members WHERE group_id IN (${DESCENDANTS})`,
+    groupId,
+  )!.n;
+}
+
 const dto = (ctx: Ctx, g: GroupRow, user: User): GroupDto => ({
   id: g.id,
   name: g.name,
   ownerId: g.owner_id,
   isOwner: g.owner_id === user.id,
-  memberCount: one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?', g.id)!.n,
+  memberCount: effectiveMemberCount(ctx, g.id),
+  directMembers: one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?', g.id)!.n,
+  subgroupCount: one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM group_groups WHERE parent_group_id = ?', g.id)!.n,
 });
 
 export function listGroups(ctx: Ctx, user: User): GroupDto[] {
@@ -77,7 +104,13 @@ export function getGroup(ctx: Ctx, user: User, groupId: string): GroupDetailDto 
      WHERE m.group_id = ? ORDER BY u.email`,
     g.id,
   ).map((m) => ({ userId: m.user_id, email: m.email, name: m.name }));
-  return { ...dto(ctx, g, user), members };
+  const subgroups = all<{ id: string; name: string }>(
+    ctx.db,
+    `SELECT c.id, c.name FROM group_groups gg JOIN groups c ON c.id = gg.child_group_id
+     WHERE gg.parent_group_id = ? ORDER BY c.name COLLATE NOCASE`,
+    g.id,
+  ).map((c) => ({ id: c.id, name: c.name, memberCount: effectiveMemberCount(ctx, c.id) }));
+  return { ...dto(ctx, g, user), members, subgroups };
 }
 
 export function createGroup(ctx: Ctx, user: User, rawName: string): GroupDto {
@@ -144,6 +177,41 @@ export function removeMember(ctx: Ctx, user: User, groupId: string, targetUserId
   run(ctx.db, 'DELETE FROM group_members WHERE group_id = ? AND user_id = ?', g.id, targetUserId);
 }
 
+// ---------------------------------------------------------------- nested groups
+
+const MAX_SUBGROUPS = 100;
+
+/**
+ * Put group `childId` inside group `parentId`: everyone in the child then also gets whatever the parent is granted.
+ * Only the parent's manager may do it, and only with a group they can already see (own or belong to), so nobody can pull
+ * a stranger's group into theirs. Cycles are refused.
+ */
+export function addSubgroup(ctx: Ctx, user: User, parentId: string, childId: string): SubgroupDto {
+  const parent = ownedGroup(ctx, user, parentId);
+  const child = visibleGroup(ctx, user, childId);
+  if (parent.id === child.id) throw new AppError(400, 'group_cycle', 'A group cannot contain itself');
+  tx(ctx.db, () => {
+    // Would the child (transitively) already contain the parent? Then adding it closes a loop.
+    const loops = one(ctx.db, `SELECT 1 FROM (${DESCENDANTS}) WHERE id = ?2`, child.id, parent.id);
+    if (loops) throw new AppError(400, 'group_cycle', 'That would make the groups contain each other');
+    const n = one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM group_groups WHERE parent_group_id = ?', parent.id)!.n;
+    if (n >= MAX_SUBGROUPS) throw new AppError(400, 'limit_reached', 'Too many nested groups');
+    run(
+      ctx.db,
+      'INSERT INTO group_groups(parent_group_id,child_group_id,created_at) VALUES (?,?,?) ON CONFLICT DO NOTHING',
+      parent.id,
+      child.id,
+      Date.now(),
+    );
+  });
+  return { id: child.id, name: child.name, memberCount: effectiveMemberCount(ctx, child.id) };
+}
+
+export function removeSubgroup(ctx: Ctx, user: User, parentId: string, childId: string): void {
+  const parent = ownedGroup(ctx, user, parentId);
+  run(ctx.db, 'DELETE FROM group_groups WHERE parent_group_id = ? AND child_group_id = ?', parent.id, childId);
+}
+
 // ---------------------------------------------------------------- grants of nodes to groups
 
 export interface GroupGrantDto {
@@ -157,11 +225,11 @@ export function listGroupGrants(ctx: Ctx, nodeId: string): GroupGrantDto[] {
   return all<{ group_id: string; name: string; role: 'viewer' | 'editor'; n: number }>(
     ctx.db,
     `SELECT gp.group_id, g.name, gp.role,
-            (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS n
+            0 AS n
      FROM group_permissions gp JOIN groups g ON g.id = gp.group_id
      WHERE gp.node_id = ? ORDER BY g.name COLLATE NOCASE`,
     nodeId,
-  ).map((r) => ({ groupId: r.group_id, name: r.name, role: r.role, memberCount: r.n }));
+  ).map((r) => ({ groupId: r.group_id, name: r.name, role: r.role, memberCount: effectiveMemberCount(ctx, r.group_id) }));
 }
 
 /** Caller must already be the node's owner; the group must be one they own or belong to. */

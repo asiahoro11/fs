@@ -82,6 +82,11 @@ export interface AdminUser {
   used: number;
   quota: number;
   customQuota: boolean;
+  quotaSource: QuotaSource;
+  quotaGroup?: string;
+  inheritedQuota: number;
+  inheritedSource: QuotaSource;
+  inheritedGroup?: string;
 }
 export interface AdminOverview {
   users: number;
@@ -109,7 +114,25 @@ export interface GroupDto {
   name: string;
   ownerId: string;
   isOwner: boolean;
+  /** Distinct people reached, nested groups included. */
   memberCount: number;
+  directMembers: number;
+  subgroupCount: number;
+}
+export interface SubgroupDto {
+  id: string;
+  name: string;
+  memberCount: number;
+}
+export type QuotaSource = 'user' | 'group' | 'default';
+export interface AdminGroup {
+  id: string;
+  name: string;
+  manager: string;
+  members: number;
+  directMembers: number;
+  subgroups: number;
+  quotaBytes: number | null;
 }
 export interface MemberDto {
   userId: string;
@@ -118,6 +141,7 @@ export interface MemberDto {
 }
 export interface GroupDetailDto extends GroupDto {
   members: MemberDto[];
+  subgroups: SubgroupDto[];
 }
 export interface GroupGrantDto {
   groupId: string;
@@ -288,6 +312,10 @@ export const api = {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(href), 30_000);
   },
+  adminGroups: () => request<{ groups: AdminGroup[] }>('GET', '/api/admin/groups'),
+  adminSetGroupQuota: (id: string, quotaBytes: number | null) => request<{ group: AdminGroup }>('PATCH', `/api/admin/groups/${id}`, { quotaBytes }),
+  addSubgroup: (id: string, groupId: string) => request<{ subgroup: SubgroupDto }>('POST', `/api/groups/${id}/subgroups`, { groupId }),
+  removeSubgroup: (id: string, childId: string) => request<void>('DELETE', `/api/groups/${id}/subgroups/${childId}`),
   adminHost: () => request<HostStatus>('GET', '/api/admin/host'),
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),

@@ -497,6 +497,185 @@ describe('groups', () => {
   });
 });
 
+describe('nested groups', () => {
+  async function world() {
+    const root = await signup('root@example.com'); // first account = administrator
+    const owner = await signup('owner@example.com');
+    const alice = await signup('alice@example.com'); // manages "Staff"
+    const bob = await signup('bob@example.com'); // manages "Interns"
+    const folder = (await owner.json('POST', `/api/nodes/${owner.rootId}/folders`, { name: 'Team' })).node;
+    const staff = (await alice.json('POST', '/api/groups', { name: 'Staff' })).group;
+    const interns = (await bob.json('POST', '/api/groups', { name: 'Interns' })).group;
+    const id = async (c: Client) => (await c.json('GET', '/api/me')).user.id as string;
+    // the drive owner belongs to Staff so they may share with it; alice belongs to Interns so she may nest it
+    await alice.json('PUT', `/api/groups/${staff.id}/members`, { email: 'owner@example.com' });
+    await bob.json('PUT', `/api/groups/${interns.id}/members`, { email: 'alice@example.com' });
+    await owner.json('PUT', `/api/nodes/${folder.id}/group-permissions`, { groupId: staff.id, role: 'viewer' });
+    return { root, owner, alice, bob, folder, staff, interns, id };
+  }
+  const canRead = async (c: Client, folderId: string) => (await c.req('GET', `/api/nodes/${folderId}/children`)).status === 200;
+
+  it('members of a nested group get the parent group\'s access, and lose it when the nesting is removed', async () => {
+    const { alice, bob, owner, folder, staff, interns } = await world();
+    expect(await canRead(bob, folder.id)).toBe(false);
+    expect((await alice.req('POST', `/api/groups/${staff.id}/subgroups`, { groupId: interns.id })).status).toBe(201);
+    expect(await canRead(bob, folder.id)).toBe(true);
+    expect((await bob.json('GET', '/api/shared-with-me')).items.map((n: { name: string }) => n.name)).toEqual(['Team']);
+    // the owner sees how many people the group really reaches (alice, owner, and bob via Interns)
+    const grant = (await owner.json('GET', `/api/nodes/${folder.id}/permissions`)).groupGrants[0];
+    expect(grant).toMatchObject({ name: 'Staff', memberCount: 3 });
+    expect((await alice.json('GET', `/api/groups/${staff.id}`)).group).toMatchObject({
+      memberCount: 3, directMembers: 2, subgroupCount: 1, subgroups: [{ name: 'Interns', memberCount: 2 }],
+    });
+    expect((await alice.req('DELETE', `/api/groups/${staff.id}/subgroups/${interns.id}`)).status).toBe(204);
+    expect(await canRead(bob, folder.id)).toBe(false);
+    expect((await bob.json('GET', '/api/shared-with-me')).items).toEqual([]);
+  });
+
+  it('only the parent\'s manager can nest, and only a group they own or belong to', async () => {
+    const { alice, bob, staff, interns, root } = await world();
+    expect((await bob.req('POST', `/api/groups/${staff.id}/subgroups`, { groupId: interns.id })).status).toBe(404); // bob cannot even see Staff
+    const strangers = (await root.json('POST', '/api/groups', { name: 'Secret' })).group;
+    expect((await alice.req('POST', `/api/groups/${staff.id}/subgroups`, { groupId: strangers.id })).status).toBe(404); // not visible to alice
+    await alice.json('PUT', `/api/groups/${staff.id}/members`, { email: 'bob@example.com' });
+    expect((await bob.req('POST', `/api/groups/${staff.id}/subgroups`, { groupId: interns.id })).status).toBe(403); // member, not manager
+    expect((await bob.req('DELETE', `/api/groups/${staff.id}/subgroups/${interns.id}`)).status).toBe(403);
+  });
+
+  it('refuses cycles, however long', async () => {
+    const { alice, bob, staff, interns } = await world();
+    await alice.json('POST', `/api/groups/${staff.id}/subgroups`, { groupId: interns.id });
+    await alice.json('PUT', `/api/groups/${staff.id}/members`, { email: 'bob@example.com' }); // so bob can see Staff
+    const self = await alice.req('POST', `/api/groups/${staff.id}/subgroups`, { groupId: staff.id });
+    expect(self.status).toBe(400);
+    expect((await self.json()).error.code).toBe('group_cycle');
+    const loop = await bob.req('POST', `/api/groups/${interns.id}/subgroups`, { groupId: staff.id }); // Staff already contains Interns
+    expect(loop.status).toBe(400);
+    expect((await loop.json()).error.code).toBe('group_cycle');
+    // three levels: A > B > C, then C > A
+    const a = (await alice.json('POST', '/api/groups', { name: 'A' })).group;
+    const b = (await alice.json('POST', '/api/groups', { name: 'B' })).group;
+    const c = (await alice.json('POST', '/api/groups', { name: 'C' })).group;
+    await alice.json('POST', `/api/groups/${a.id}/subgroups`, { groupId: b.id });
+    await alice.json('POST', `/api/groups/${b.id}/subgroups`, { groupId: c.id });
+    expect((await alice.req('POST', `/api/groups/${c.id}/subgroups`, { groupId: a.id })).status).toBe(400);
+  });
+
+  it('works through several levels, counts people once across paths, and takes the highest role', async () => {
+    const { alice, bob, owner, folder, staff, interns, id } = await world();
+    // Staff > L1 > L2 > L3 > Interns (a chain), and a second path Staff > Interns (diamond)
+    const chain: string[] = [];
+    for (const n of ['L1', 'L2', 'L3']) chain.push((await alice.json('POST', '/api/groups', { name: n })).group.id);
+    await alice.json('PUT', `/api/groups/${interns.id}/members`, { email: 'alice@example.com' }); // already; idempotent
+    await bob.json('PUT', `/api/groups/${interns.id}/members`, { email: 'alice@example.com' });
+    await alice.json('POST', `/api/groups/${staff.id}/subgroups`, { groupId: chain[0] });
+    await alice.json('POST', `/api/groups/${chain[0]}/subgroups`, { groupId: chain[1] });
+    await alice.json('POST', `/api/groups/${chain[1]}/subgroups`, { groupId: chain[2] });
+    await alice.json('POST', `/api/groups/${chain[2]}/subgroups`, { groupId: interns.id });
+    expect(await canRead(bob, folder.id)).toBe(true);
+    await alice.json('POST', `/api/groups/${staff.id}/subgroups`, { groupId: interns.id }); // diamond
+    expect((await owner.json('GET', `/api/nodes/${folder.id}/permissions`)).groupGrants[0].memberCount).toBe(3); // not 4+
+
+    // Interns also hold an editor grant on the same folder: the highest role across both paths wins
+    expect((await bob.upload(folder.id, 'x.txt', 'no')).status).toBe(403);
+    await bob.json('PUT', `/api/groups/${interns.id}/members`, { email: 'owner@example.com' }); // owners may only share with groups they belong to
+    expect((await owner.req('PUT', `/api/nodes/${folder.id}/group-permissions`, { groupId: interns.id, role: 'editor' })).status).toBe(200);
+    expect((await bob.upload(folder.id, 'x.txt', 'yes')).status).toBe(201);
+    void id;
+  });
+
+  it('deleting a group removes the nesting and the access that came through it', async () => {
+    const { alice, bob, folder, staff, interns } = await world();
+    await alice.json('POST', `/api/groups/${staff.id}/subgroups`, { groupId: interns.id });
+    expect(await canRead(bob, folder.id)).toBe(true);
+    await bob.req('DELETE', `/api/groups/${interns.id}`); // the child goes away
+    expect(await canRead(bob, folder.id)).toBe(false);
+    expect((await alice.json('GET', `/api/groups/${staff.id}`)).group.subgroups).toEqual([]);
+  });
+});
+
+describe('group storage tiers', () => {
+  async function world() {
+    const root = await signup('root@example.com');
+    const alice = await signup('alice@example.com'); // manages the groups
+    const bob = await signup('bob@example.com');
+    const me = async (c: Client) => (await c.json('GET', '/api/me')).user.id as string;
+    const mk = async (name: string, ...members: string[]) => {
+      const g = (await alice.json('POST', '/api/groups', { name })).group;
+      for (const m of members) await alice.json('PUT', `/api/groups/${g.id}/members`, { email: m });
+      return g.id as string;
+    };
+    const tier = (gid: string, quotaBytes: number | null) => root.req('PATCH', `/api/admin/groups/${gid}`, { quotaBytes });
+    const quotaOf = async (c: Client) => (await c.json('GET', '/api/me')).storage.quota as number;
+    return { root, alice, bob, me, mk, tier, quotaOf };
+  }
+
+  it('is set by administrators only (a group manager cannot raise their own members\' limit)', async () => {
+    const { alice, mk, root, tier } = await world();
+    const g = await mk('Staff');
+    expect((await alice.req('PATCH', `/api/admin/groups/${g}`, { quotaBytes: 1e9 })).status).toBe(403);
+    expect((await tier(g, 1000)).status).toBe(200);
+    expect((await tier(g, -5)).status).toBe(400);
+    expect((await tier('nope', 5)).status).toBe(404);
+    expect((await root.json('GET', '/api/admin/groups')).groups.find((x: { id: string }) => x.id === g)).toMatchObject({ name: 'Staff', manager: 'alice@example.com', quotaBytes: 1000, members: 1 });
+    expect((await alice.req('GET', '/api/admin/groups')).status).toBe(403);
+  });
+
+  it('gives members the tier, the most generous tier across groups, and unlimited beats any number', async () => {
+    const { bob, mk, tier, quotaOf } = await world();
+    const small = await mk('Students', 'bob@example.com');
+    const big = await mk('Staff', 'bob@example.com');
+    expect(await quotaOf(bob)).toBe(0); // no tiers, no default: unlimited
+    await tier(small, 50);
+    expect(await quotaOf(bob)).toBe(50);
+    await tier(big, 200);
+    expect(await quotaOf(bob)).toBe(200); // most generous
+    expect((await bob.upload(bob.rootId, 'a.txt', 'x'.repeat(150))).status).toBe(201);
+    expect((await bob.upload(bob.rootId, 'b.txt', 'y'.repeat(100))).status).toBe(507); // 250 > 200
+    await tier(big, 0);
+    expect(await quotaOf(bob)).toBe(0); // unlimited wins outright
+    expect((await bob.upload(bob.rootId, 'b.txt', 'y'.repeat(100))).status).toBe(201);
+    await tier(big, null);
+    await tier(small, null);
+    expect(await quotaOf(bob)).toBe(0);
+  });
+
+  it('a personal setting overrides groups; clearing it falls back to the group, then the default', async () => {
+    const { root, bob, me, mk, tier, quotaOf } = await world();
+    ctx.config.defaultQuotaBytes = 10;
+    const g = await mk('Staff', 'bob@example.com');
+    expect(await quotaOf(bob)).toBe(10); // instance default
+    await tier(g, 500);
+    expect(await quotaOf(bob)).toBe(500);
+    const bobId = await me(bob);
+    await root.req('PATCH', `/api/admin/users/${bobId}`, { quotaBytes: 20 });
+    expect(await quotaOf(bob)).toBe(20); // personal override beats the group
+    const row = (await root.json('GET', '/api/admin/users')).users.find((u: { id: string }) => u.id === bobId);
+    expect(row).toMatchObject({ quota: 20, quotaSource: 'user', customQuota: true, inheritedQuota: 500, inheritedSource: 'group', inheritedGroup: 'Staff' });
+    await root.req('PATCH', `/api/admin/users/${bobId}`, { quotaBytes: null });
+    expect(await quotaOf(bob)).toBe(500);
+    const row2 = (await root.json('GET', '/api/admin/users')).users.find((u: { id: string }) => u.id === bobId);
+    expect(row2).toMatchObject({ quota: 500, quotaSource: 'group', quotaGroup: 'Staff', customQuota: false });
+  });
+
+  it('flows down through nested groups, and every change is audited', async () => {
+    const { root, alice, bob, mk, tier, quotaOf } = await world();
+    const parent = await mk('Everyone');
+    const child = await mk('Interns', 'bob@example.com');
+    await alice.json('POST', `/api/groups/${parent}/subgroups`, { groupId: child });
+    await tier(parent, 300); // bob is only in Interns, which sits inside Everyone
+    expect(await quotaOf(bob)).toBe(300);
+    await tier(child, 50);
+    expect(await quotaOf(bob)).toBe(300); // still the most generous
+    await tier(parent, 300); // no change: no new audit entry
+    const log = (await root.json('GET', '/api/admin/audit')).entries as Array<{ action: string; detail: { group: string; from: number | null; to: number | null } }>;
+    expect(log.filter((e) => e.action === 'group.quota_set').map((e) => [e.detail.group, e.detail.from, e.detail.to])).toEqual([
+      ['Interns', null, 50],
+      ['Everyone', null, 300],
+    ]);
+  });
+});
+
 describe('online editing (save with base version)', () => {
   const save = (c: Client, id: string, base: number | string, text: string) =>
     app.request(`/api/nodes/${id}/content?baseVersion=${base}`, {

@@ -185,6 +185,17 @@ const MIGRATIONS: string[] = [
   CREATE INDEX office_recovery_user ON office_recovery(user_id);
   CREATE INDEX office_recovery_owner ON office_recovery(owner_id);
   `,
+  /* 8: nested groups and group quota tiers */ `
+  CREATE TABLE group_groups (
+    parent_group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    child_group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (parent_group_id, child_group_id),
+    CHECK (parent_group_id <> child_group_id)
+  );
+  CREATE INDEX group_groups_child ON group_groups(child_group_id);
+  ALTER TABLE groups ADD COLUMN quota_bytes INTEGER;
+  `,
 ];
 
 export function openDb(path: string): DB {

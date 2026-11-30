@@ -4,7 +4,8 @@ import { all, isUniqueViolation, one, run, tx } from './db';
 import { AppError, notFound } from './errors';
 import { hashPassword } from './security';
 import { insertUser } from './auth';
-import { usedBytes } from './quota';
+import { effectiveQuota, usedBytes, type QuotaSource } from './quota';
+import { effectiveMemberCount } from './groups';
 import type { User, UserRow } from './types';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -77,8 +78,15 @@ export interface AdminUserDto {
   used: number;
   /** Effective quota in bytes (0 = unlimited). */
   quota: number;
-  /** true when this user has an explicit quota instead of the instance default. */
+  /** true when this user has an explicit quota of their own (an override). */
   customQuota: boolean;
+  /** Where `quota` comes from, and the group when it is a group tier. */
+  quotaSource: QuotaSource;
+  quotaGroup?: string;
+  /** What they would get without a personal override (group tier or instance default). */
+  inheritedQuota: number;
+  inheritedSource: QuotaSource;
+  inheritedGroup?: string;
 }
 
 export function listUsers(ctx: Ctx, actor: User): AdminUserDto[] {
@@ -100,7 +108,9 @@ export function listUsers(ctx: Ctx, actor: User): AdminUserDto[] {
   const lastLogin = new Map(
     all<{ user_id: string; t: number }>(ctx.db, 'SELECT user_id, MAX(created_at) AS t FROM sessions GROUP BY user_id').map((r) => [r.user_id, r.t]),
   );
-  return all<UserRow & { quota_bytes: number | null }>(ctx.db, 'SELECT * FROM users ORDER BY email COLLATE NOCASE').map((u) => ({
+  return all<UserRow & { quota_bytes: number | null }>(ctx.db, 'SELECT * FROM users ORDER BY email COLLATE NOCASE').map((u) => {
+    const q = effectiveQuota(ctx, u.id);
+    return {
     id: u.id,
     email: u.email,
     name: u.name,
@@ -110,9 +120,62 @@ export function listUsers(ctx: Ctx, actor: User): AdminUserDto[] {
     lastLoginAt: lastLogin.get(u.id) ?? null,
     sources: sources.get(u.id) ?? ['local'],
     used: used.get(u.id) ?? 0,
-    quota: u.quota_bytes ?? ctx.config.defaultQuotaBytes,
+    quota: q.bytes,
     customQuota: u.quota_bytes !== null,
+    quotaSource: q.source,
+    quotaGroup: q.group,
+    inheritedQuota: q.inherited,
+    inheritedSource: q.inheritedSource,
+    inheritedGroup: q.inheritedGroup,
+    };
+  });
+}
+
+// ---------------------------------------------------------------- groups (all of them; managers only see their own)
+
+export interface AdminGroupDto {
+  id: string;
+  name: string;
+  manager: string;
+  /** Distinct people reached, nesting included. */
+  members: number;
+  directMembers: number;
+  subgroups: number;
+  /** Storage tier for the members, bytes (0 = unlimited), or null when the group sets none. */
+  quotaBytes: number | null;
+}
+
+export function listGroups(ctx: Ctx, actor: User): AdminGroupDto[] {
+  requireAdmin(actor);
+  return all<{ id: string; name: string; email: string; quota_bytes: number | null; direct: number; subs: number }>(
+    ctx.db,
+    `SELECT g.id, g.name, u.email, g.quota_bytes,
+            (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS direct,
+            (SELECT COUNT(*) FROM group_groups gg WHERE gg.parent_group_id = g.id) AS subs
+     FROM groups g JOIN users u ON u.id = g.owner_id ORDER BY g.name COLLATE NOCASE, u.email`,
+  ).map((r) => ({
+    id: r.id,
+    name: r.name,
+    manager: r.email,
+    members: effectiveMemberCount(ctx, r.id),
+    directMembers: r.direct,
+    subgroups: r.subs,
+    quotaBytes: r.quota_bytes,
   }));
+}
+
+/** A group's storage tier is an administrator decision: managers must not be able to raise their own members' limits. */
+export function setGroupQuota(ctx: Ctx, actor: User, groupId: string, quotaBytes: number | null): AdminGroupDto {
+  requireAdmin(actor);
+  if (quotaBytes !== null && (!Number.isSafeInteger(quotaBytes) || quotaBytes < 0)) throw new AppError(400, 'invalid_quota');
+  const g = one<{ id: string; name: string; quota_bytes: number | null }>(ctx.db, 'SELECT id, name, quota_bytes FROM groups WHERE id = ?', groupId);
+  if (!g) throw notFound();
+  tx(ctx.db, () => {
+    if (g.quota_bytes === quotaBytes) return;
+    run(ctx.db, 'UPDATE groups SET quota_bytes = ? WHERE id = ?', quotaBytes, g.id);
+    recordAudit(ctx, actor, 'group.quota_set', null, { group: g.name, from: g.quota_bytes, to: quotaBytes });
+  });
+  return listGroups(ctx, actor).find((x) => x.id === groupId)!;
 }
 
 const getUser = (ctx: Ctx, id: string): UserRow => {

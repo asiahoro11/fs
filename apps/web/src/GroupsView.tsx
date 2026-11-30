@@ -52,9 +52,9 @@ export function GroupsView({ user }: { user: User }) {
                 <Icon name="group" />
                 <span className="node-name">{g.name}</span>
                 {g.isOwner && <span className="badge soft">{t('groupManager')}</span>}
-                <span className="muted">{t('members', { n: g.memberCount })}</span>
+                <span className="muted">{t('members', { n: g.memberCount })}{g.subgroupCount > 0 ? ` · ${t('nestedGroupsCount', { n: g.subgroupCount })}` : ''}</span>
               </button>
-              {openId === g.id && <GroupDetail id={g.id} user={user} onChanged={load} onGone={() => (setOpenId(null), void load())} />}
+              {openId === g.id && <GroupDetail id={g.id} user={user} others={groups.filter((x) => x.id !== g.id)} onChanged={load} onGone={() => (setOpenId(null), void load())} />}
             </li>
           ))}
         </ul>
@@ -80,11 +80,14 @@ export function GroupsView({ user }: { user: User }) {
 function GroupDetail({
   id,
   user,
+  others,
   onChanged,
   onGone,
 }: {
   id: string;
   user: User;
+  /** The other groups this person can see: the candidates for nesting. */
+  others: GroupDto[];
   onChanged: () => void;
   onGone: () => void;
 }) {
@@ -92,6 +95,7 @@ function GroupDetail({
   const toast = useToast();
   const [g, setG] = useState<GroupDetailDto | null>(null);
   const [email, setEmail] = useState('');
+  const [sub, setSub] = useState('');
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<'rename' | 'delete' | 'leave' | null>(null);
 
@@ -163,6 +167,46 @@ function GroupDetail({
           </li>
         ))}
       </ul>
+      <h3 className="share-subhead">{t('nestedGroups')}</h3>
+      <p className="muted small">{t('nestedGroupsNote')}</p>
+      {g.subgroups.length === 0 && <p className="muted small">{t('noNestedGroups')}</p>}
+      <ul className="people">
+        {g.subgroups.map((c) => (
+          <li key={c.id}>
+            <div className="who">
+              <strong>{c.name}</strong>
+              <small>{t('members', { n: c.memberCount })}</small>
+            </div>
+            {g.isOwner && <IconButton icon="x" label={`${t('remove')}: ${c.name}`} onClick={() => void act(() => api.removeSubgroup(g.id, c.id))} />}
+          </li>
+        ))}
+      </ul>
+      {g.isOwner && (
+        <form
+          className="inline-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            await act(async () => {
+              await api.addSubgroup(g.id, sub);
+              setSub('');
+            });
+            setBusy(false);
+          }}
+        >
+          <select aria-label={t('addNestedGroup')} value={sub} onChange={(e) => setSub(e.target.value)} required>
+            <option value="">{t('chooseGroup')}</option>
+            {others.filter((o) => !g.subgroups.some((c) => c.id === o.id)).map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name} ({t('members', { n: o.memberCount })})
+              </option>
+            ))}
+          </select>
+          <button type="submit" className="primary" disabled={busy || !sub}>
+            {t('addNestedGroup')}
+          </button>
+        </form>
+      )}
       {g.isOwner && (
         <div className="actions">
           <button type="button" onClick={() => setDialog('rename')}>

@@ -524,6 +524,14 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     const { email } = await body(c, z.object({ email: z.string() }));
     return c.json({ member: groups.addMember(ctx, c.get('user'), c.req.param('id'), email) });
   });
+  app.post('/api/groups/:id/subgroups', async (c) => {
+    const { groupId } = await body(c, z.object({ groupId: z.string() }));
+    return c.json({ subgroup: groups.addSubgroup(ctx, c.get('user'), c.req.param('id'), groupId) }, 201);
+  });
+  app.delete('/api/groups/:id/subgroups/:childId', (c) => {
+    groups.removeSubgroup(ctx, c.get('user'), c.req.param('id'), c.req.param('childId'));
+    return c.body(null, 204);
+  });
   app.delete('/api/groups/:id/members/:userId', (c) => {
     groups.removeMember(ctx, c.get('user'), c.req.param('id'), c.req.param('userId'));
     return c.body(null, 204);
@@ -561,6 +569,12 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     return u;
   };
   app.get('/api/admin/overview', (c) => c.json(admin.overview(ctx, adminOnly(c))));
+  app.get('/api/admin/groups', (c) => c.json({ groups: admin.listGroups(ctx, adminOnly(c)) }));
+  // quotaBytes: a storage tier for everyone in the group (bytes, 0 = unlimited) or null for none.
+  app.patch('/api/admin/groups/:id', async (c) => {
+    const { quotaBytes } = await body(c, z.object({ quotaBytes: z.number().int().min(0).nullable() }));
+    return c.json({ group: admin.setGroupQuota(ctx, adminOnly(c), c.req.param('id'), quotaBytes) });
+  });
   app.get('/api/admin/host', async (c) => c.json(await hostStatus(ctx, adminOnly(c))));
   app.get('/api/admin/users', (c) => c.json({ users: admin.listUsers(ctx, adminOnly(c)) }));
   app.post('/api/admin/users', async (c) => {

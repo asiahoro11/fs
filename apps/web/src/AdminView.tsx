@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, type AdminOverview, type AdminUser, type AuditEntry, type User } from './api';
+import { api, type AdminGroup, type AdminOverview, type AdminUser, type AuditEntry, type User } from './api';
 import { formatDate, formatSize } from './format';
 import { useT } from './i18n';
 import { fromBytes, toBytes, type QuotaUnit } from './quotaUnits';
 import { HostTab } from './HostTab';
 import { ConfirmDialog, Icon, Modal, useToast } from './ui';
 
-type Tab = 'users' | 'audit' | 'overview' | 'host';
+type Tab = 'users' | 'groups' | 'audit' | 'overview' | 'host';
 
 /** Back office for administrators: users, storage quotas, roles, account status, audit trail, maintenance. */
 export function AdminView({ me }: { me: User }) {
@@ -21,13 +21,14 @@ export function AdminView({ me }: { me: User }) {
         <h1>{t('admin')}</h1>
       </div>
       <div role="tablist" className="tabs admin-tabs">
-        {(['users', 'audit', 'overview', 'host'] as const).map((k) => (
+        {(['users', 'groups', 'audit', 'overview', 'host'] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'active' : undefined} onClick={() => setTab(k)}>
-            {t(k === 'users' ? 'adminUsers' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : 'adminHost')}
+            {t(k === 'users' ? 'adminUsers' : k === 'groups' ? 'adminGroups' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : 'adminHost')}
           </button>
         ))}
       </div>
       {tab === 'users' && <UsersTab me={me} />}
+      {tab === 'groups' && <GroupsTab />}
       {tab === 'audit' && <AuditTab />}
       {tab === 'overview' && <OverviewTab />}
       {tab === 'host' && <HostTab />}
@@ -144,7 +145,7 @@ function UsersTab({ me }: { me: User }) {
                       {u.quota > 0 && <progress value={pct} max={100} className={pct >= 90 ? 'full' : undefined} aria-label={`${u.name}: ${formatSize(u.used)}`} />}
                       <small>
                         {formatSize(u.used)} / {u.quota > 0 ? formatSize(u.quota) : t('quotaUnlimited')}
-                        {!u.customQuota && <span className="muted"> · {t('quotaDefaultTag')}</span>}
+                        <span className="muted"> · {u.quotaSource === 'user' ? t('quotaSourceUser') : u.quotaSource === 'group' ? t('quotaSourceGroup', { name: u.quotaGroup ?? '' }) : t('quotaDefaultTag')}</span>
                       </small>
                     </div>
                   </td>
@@ -195,7 +196,7 @@ function UsersTab({ me }: { me: User }) {
       {dialog?.kind === 'quota' && (
         <QuotaDialog
           user={dialog.user}
-          defaultText={defaultQuotaText}
+          defaultText={`${dialog.user.inheritedQuota > 0 ? formatSize(dialog.user.inheritedQuota) : t('quotaUnlimited')}${dialog.user.inheritedSource === 'group' ? ` · ${t('quotaSourceGroup', { name: dialog.user.inheritedGroup ?? '' })}` : ''}`}
           onClose={() => setDialog(null)}
           onSave={async (quotaBytes) => {
             await api.adminUpdateUser(dialog.user.id, { quotaBytes });
@@ -453,6 +454,141 @@ function PasswordDialog({ user, onClose, onSave }: { user: AdminUser; onClose: (
   );
 }
 
+// ------------------------------------------------------------------ groups (storage tiers)
+
+function GroupsTab() {
+  const { t, err } = useT();
+  const toast = useToast();
+  const [groups, setGroups] = useState<AdminGroup[] | null>(null);
+  const [edit, setEdit] = useState<AdminGroup | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setGroups((await api.adminGroups()).groups);
+    } catch (e) {
+      toast(err(e), 'error');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => void load(), [load]);
+  if (!groups) return <p className="muted pad">{t('loading')}</p>;
+  return (
+    <>
+      <p className="muted pad groups-intro">{t('adminGroupsIntro')}</p>
+      {groups.length === 0 ? (
+        <p className="empty">{t('adminNoGroups')}</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="files">
+            <thead>
+              <tr>
+                <th scope="col">{t('groupName')}</th>
+                <th scope="col">{t('groupManager')}</th>
+                <th scope="col">{t('groupMembers')}</th>
+                <th scope="col">{t('adminTier')}</th>
+                <th scope="col">
+                  <span className="sr-only">{t('adminActions')}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map((g) => (
+                <tr key={g.id}>
+                  <th scope="row">{g.name}</th>
+                  <td>{g.manager}</td>
+                  <td>
+                    {t('members', { n: g.members })}
+                    {g.subgroups > 0 && <span className="muted"> · {t('nestedGroupsCount', { n: g.subgroups })}</span>}
+                  </td>
+                  <td>{g.quotaBytes === null ? <span className="muted">{t('adminNoTier')}</span> : g.quotaBytes === 0 ? t('quotaUnlimited') : formatSize(g.quotaBytes)}</td>
+                  <td className="row-actions always">
+                    <button type="button" onClick={() => setEdit(g)}>
+                      {t('adminSetTier')}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {edit && (
+        <TierDialog
+          group={edit}
+          onClose={() => setEdit(null)}
+          onSave={async (q) => {
+            await api.adminSetGroupQuota(edit.id, q);
+            await load();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function TierDialog({ group, onClose, onSave }: { group: AdminGroup; onClose: () => void; onSave: (q: number | null) => Promise<void> }) {
+  const { t, err } = useT();
+  const initial = group.quotaBytes === null ? 'none' : group.quotaBytes === 0 ? 'unlimited' : 'custom';
+  const start = group.quotaBytes ? fromBytes(group.quotaBytes) : { value: '10', unit: 'GB' as QuotaUnit };
+  const [mode, setMode] = useState<'none' | 'unlimited' | 'custom'>(initial);
+  const [value, setValue] = useState(start.value);
+  const [unit, setUnit] = useState<QuotaUnit>(start.unit);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const bytes = mode === 'custom' ? toBytes(value, unit) : null;
+  return (
+    <Modal title={t('adminTierTitle', { name: group.name })} onClose={onClose}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError('');
+          try {
+            await onSave(mode === 'none' ? null : mode === 'unlimited' ? 0 : bytes);
+            onClose();
+          } catch (ex) {
+            setError(err(ex));
+            setBusy(false);
+          }
+        }}
+      >
+        <p className="muted">{t('adminTierBody', { n: group.members })}</p>
+        <fieldset className="radio-group">
+          <label>
+            <input type="radio" name="tier-mode" checked={mode === 'none'} onChange={() => setMode('none')} /> {t('adminNoTierOption')}
+          </label>
+          <label>
+            <input type="radio" name="tier-mode" checked={mode === 'unlimited'} onChange={() => setMode('unlimited')} /> {t('quotaUnlimited')}
+          </label>
+          <label>
+            <input type="radio" name="tier-mode" checked={mode === 'custom'} onChange={() => setMode('custom')} /> {t('quotaCustom')}
+          </label>
+        </fieldset>
+        {mode === 'custom' && (
+          <div className="inline-form">
+            <input inputMode="decimal" aria-label={t('adminQuotaAmount')} value={value} onChange={(e) => setValue(e.target.value)} data-autofocus autoFocus />
+            <select aria-label={t('adminQuotaUnit')} value={unit} onChange={(e) => setUnit(e.target.value as QuotaUnit)}>
+              <option>MB</option>
+              <option>GB</option>
+              <option>TB</option>
+            </select>
+          </div>
+        )}
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+        <div className="actions">
+          <button type="button" onClick={onClose}>
+            {t('cancel')}
+          </button>
+          <button type="submit" className="primary" disabled={busy || (mode === 'custom' && bytes === null)}>
+            {t('save')}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 // ------------------------------------------------------------------ audit
 
 const ACTION_KEYS = {
@@ -465,6 +601,7 @@ const ACTION_KEYS = {
   'role.admin_granted': 'auditAdminGranted',
   'role.admin_revoked': 'auditAdminRevoked',
   'quota.set': 'auditQuotaSet',
+  'group.quota_set': 'auditGroupQuotaSet',
   'maintenance.gc': 'auditGc',
   'maintenance.prune_versions': 'auditPrune',
 } as const;
@@ -472,6 +609,10 @@ const ACTION_KEYS = {
 function describeDetail(e: AuditEntry): string {
   const d = e.detail;
   if (!d) return '';
+  if (e.action === 'group.quota_set') {
+    const f = (v: unknown) => (v === null ? '—' : v === 0 ? '∞' : formatSize(Number(v)));
+    return `${String(d.group)}: ${f(d.from)} → ${f(d.to)}`;
+  }
   if (e.action === 'quota.set') {
     const f = (v: unknown) => (v === null ? '(default)' : v === 0 ? '∞' : formatSize(Number(v)));
     return `${f(d.from)} → ${f(d.to)}`;

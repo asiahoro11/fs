@@ -6,6 +6,16 @@ import type { NodeRow } from './types';
 export type Role = 'viewer' | 'editor' | 'owner';
 const RANK: Record<Role, number> = { viewer: 1, editor: 2, owner: 3 };
 
+/**
+ * Every group the user belongs to: those they are a member of, plus every group that (directly or indirectly) contains one of
+ * them as a nested group. Parameter ?2 is the user id. UNION (not UNION ALL) also makes diamonds and any stray cycle terminate.
+ */
+export const USER_GROUPS_CTE = `WITH RECURSIVE g(id) AS (
+    SELECT group_id FROM group_members WHERE user_id = ?2
+    UNION
+    SELECT gg.parent_group_id FROM group_groups gg JOIN g ON gg.child_group_id = g.id
+  ) SELECT id FROM g`;
+
 export const atLeast = (have: Role | null, need: Role): boolean =>
   have !== null && RANK[have] >= RANK[need];
 
@@ -43,8 +53,7 @@ export function effectiveRole(
            SELECT role FROM permissions WHERE node_id = ?1 AND user_id = ?2
            UNION ALL
            SELECT gp.role FROM group_permissions gp
-             JOIN group_members m ON m.group_id = gp.group_id
-             WHERE gp.node_id = ?1 AND m.user_id = ?2
+             WHERE gp.node_id = ?1 AND gp.group_id IN (SELECT id FROM (${USER_GROUPS_CTE}))
          ) ORDER BY CASE role WHEN 'editor' THEN 2 ELSE 1 END DESC LIMIT 1`,
         cur,
         userId,

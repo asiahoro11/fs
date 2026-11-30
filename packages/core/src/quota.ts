@@ -1,5 +1,6 @@
 import type { Ctx } from './context';
-import { one, run } from './db';
+import { USER_GROUPS_CTE } from './acl';
+import { all, one, run } from './db';
 import { AppError } from './errors';
 
 /**
@@ -15,10 +16,38 @@ export function usedBytes(ctx: Ctx, ownerId: string): number {
   )!.n;
 }
 
-/** Effective quota in bytes; 0 = unlimited. A per-user value overrides the instance default. */
+export type QuotaSource = 'user' | 'group' | 'default';
+
+/**
+ * Where a person's storage limit comes from, most specific first:
+ *  1. their own setting (admin override),
+ *  2. a group tier: among every group they belong to (nesting included) that has a limit, the most generous one
+ *     (a group set to 0 = unlimited wins outright),
+ *  3. the instance default.
+ * 0 always means unlimited.
+ */
+export function effectiveQuota(ctx: Ctx, userId: string): { bytes: number; source: QuotaSource; group?: string; inherited: number; inheritedSource: QuotaSource; inheritedGroup?: string } {
+  const own = one<{ quota_bytes: number | null }>(ctx.db, 'SELECT quota_bytes FROM users WHERE id = ?', userId)?.quota_bytes ?? null;
+  const tiers = all<{ name: string; quota_bytes: number }>(
+    ctx.db,
+    `SELECT name, quota_bytes FROM groups WHERE quota_bytes IS NOT NULL AND id IN (SELECT id FROM (${USER_GROUPS_CTE}))`,
+    '', // ?1 is unused by the CTE (it takes the user as ?2) but numbered parameters must be bound in order
+    userId,
+  );
+  let inherited: { bytes: number; source: QuotaSource; group?: string };
+  if (tiers.length) {
+    const best = tiers.find((t) => t.quota_bytes === 0) ?? tiers.reduce((x, y) => (y.quota_bytes > x.quota_bytes ? y : x));
+    inherited = { bytes: best.quota_bytes, source: 'group', group: best.name };
+  } else {
+    inherited = { bytes: ctx.config.defaultQuotaBytes, source: 'default' };
+  }
+  const base = { inherited: inherited.bytes, inheritedSource: inherited.source, inheritedGroup: inherited.group };
+  return own !== null ? { bytes: own, source: 'user', ...base } : { ...inherited, ...base };
+}
+
+/** Effective quota in bytes; 0 = unlimited. */
 export function quotaFor(ctx: Ctx, userId: string): number {
-  const row = one<{ quota_bytes: number | null }>(ctx.db, 'SELECT quota_bytes FROM users WHERE id = ?', userId);
-  return row?.quota_bytes ?? ctx.config.defaultQuotaBytes;
+  return effectiveQuota(ctx, userId).bytes;
 }
 
 export function storageInfo(ctx: Ctx, userId: string): { used: number; quota: number } {

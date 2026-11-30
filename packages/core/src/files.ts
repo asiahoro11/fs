@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
-import { atLeast, effectiveRole, requireRole, type Role } from './acl';
+import { USER_GROUPS_CTE, atLeast, effectiveRole, requireRole, type Role } from './acl';
 import type { Ctx } from './context';
 import { all, isUniqueViolation, one, run, tx } from './db';
 import { AppError, notFound } from './errors';
@@ -174,7 +174,7 @@ export function sharedWithMe(ctx: Ctx, user: User): NodeDto[] {
      WHERE n.deleted_at IS NULL AND n.owner_id != ?1 AND (
        n.id IN (SELECT node_id FROM permissions WHERE user_id = ?1)
        OR n.id IN (SELECT gp.node_id FROM group_permissions gp
-                   JOIN group_members m ON m.group_id = gp.group_id WHERE m.user_id = ?1))
+                   WHERE gp.group_id IN (SELECT id FROM (${USER_GROUPS_CTE.replaceAll('?2', '?1')}))))
      ORDER BY n.name COLLATE NOCASE`,
     user.id,
   )

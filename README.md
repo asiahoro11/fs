@@ -69,7 +69,7 @@ Files over 8 MB are uploaded in 8 MB chunks with the tus protocol, so any tus cl
 - **Versions.** Every upload to an existing name appends a version. Re-uploading identical content is a no-op.
 - **Rollback is non-destructive.** `POST /nodes/:id/rollback {version: 3}` appends a *new* version pointing at v3's content, so history is never rewritten and a rollback can itself be rolled back.
 - **Permissions.** Each user owns a drive. Folders/files can be granted to other users as `viewer` or `editor`; grants inherit down the tree. Only the drive owner manages grants and share links. No-access and nonexistent are both `404`.
-- **Groups.** Anyone can create a group and becomes its manager; the manager adds/removes members by email, members can leave, deleting the group ends all access it gave. Share a file or folder with a group (viewer/editor) from the share dialog; only groups you own or belong to can be chosen. Group grants inherit down the tree like user grants, and a user's effective role is the highest of their direct and group grants. **Trust note:** the manager of a group controls who gets the access you grant to it, so check the member count shown in the share dialog before sharing sensitive data with a group.
+- **Groups.** Anyone can create a group and becomes its manager; the manager adds/removes members by email, members can leave, deleting the group ends all access it gave. Share a file or folder with a group (viewer/editor) from the share dialog; only groups you own or belong to can be chosen. Group grants inherit down the tree like user grants, and a user's effective role is the highest of their direct and group grants. **Nested groups:** a group can contain other groups (everyone in the child also gets the parent's access, at any depth). Only the parent's manager can nest, only with a group they own or belong to, and cycles are refused; the member count shown when sharing is the number of distinct people actually reached. **Storage tiers:** an administrator can give a group a storage limit (Admin → Groups); a person's limit is their personal setting if any, otherwise the most generous tier among their groups (nesting included; 0 = unlimited), otherwise the server default. **Trust note:** the manager of a group — and of every group nested inside it — controls who gets the access you grant to it, so check the member count shown in the share dialog before sharing sensitive data with a group.
 - **Share links.** Random token (only its hash is stored), optional password and expiry, revocable. A folder link only reaches its own descendants.
 - **Retention (optional).** `FS_VERSION_KEEP_LAST=N` keeps each file's newest N versions, `FS_VERSION_KEEP_DAYS=D` keeps versions younger than D days (a version survives if any enabled rule keeps it; the current version always survives; both default to 0 = keep everything). Pruning runs on each upload and every 6 h; admins can apply a tightened policy at once with `POST /api/admin/prune-versions`. Version numbers are never reused, so history may have gaps. Blob data is reclaimed by GC.
 - **Quotas.** A drive owner is charged for every distinct blob referenced by any version of their files, including old versions and trash until purged; identical content counts once. Uploads (and tus uploads, up front using the declared length) that would exceed it fail with `507 quota_exceeded`. Files others upload into your shared folders count against *your* quota. `GET /api/me` returns `storage: {used, quota}`; admins: `GET /api/admin/users`, `PUT /api/admin/users/:id/quota {quotaBytes}` (`0` = unlimited, `null` = instance default). Pair with version retention to keep usage bounded.
@@ -98,6 +98,8 @@ Files over 8 MB are uploaded in 8 MB chunks with the tus protocol, so any tus cl
 | `DELETE /api/nodes/:id`, `POST …/restore`, `DELETE …/purge`, `GET /api/trash` | trash |
 | `GET/PUT /api/nodes/:id/permissions`, `DELETE …/permissions/:userId` | grants |
 | `GET/POST /api/groups`, `GET/PATCH/DELETE /api/groups/:id`, `PUT /api/groups/:id/members {email}`, `DELETE …/members/:userId` | groups (manager manages; a member may remove themself) |
+| `POST /api/groups/:id/subgroups {groupId}`, `DELETE …/subgroups/:childId` | nest a group inside another |
+| `GET /api/admin/groups`, `PATCH /api/admin/groups/:id {quotaBytes}` | group storage tiers (administrators only) |
 | `PUT /api/nodes/:id/group-permissions {groupId, role}`, `DELETE …/group-permissions/:groupId` | share with a group (`GET …/permissions` also returns `groupGrants`) |
 | `GET /api/admin/host` | live host status (administrators only) |
 | `GET /api/admin/overview`, `GET/POST /api/admin/users`, `PATCH /api/admin/users/:id {name?, isAdmin?, disabled?, quotaBytes?}`, `POST …/reset-password`, `POST …/revoke-sessions`, `GET /api/admin/audit` | admin console (administrators only) |
@@ -113,7 +115,7 @@ A private repo depends on `@fs/core`, registers `Plugin`s (extra routes, SSO, au
 
 ## Not done yet
 
-Nested groups / group-based quotas, Postgres adapter, OnlyOffice *editing* through public share links (viewing works).
+Postgres adapter, OnlyOffice *editing* through public share links (viewing works).
 
 ## Testing against a real bucket
 
