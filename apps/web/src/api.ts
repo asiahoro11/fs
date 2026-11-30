@@ -43,6 +43,11 @@ export interface GrantDto {
   name: string;
   role: 'viewer' | 'editor';
 }
+export interface AuthProviders {
+  local: boolean;
+  registration: boolean;
+  providers: Array<{ id: string; type: 'oidc' | 'ldap'; label: string }>;
+}
 export interface GroupDto {
   id: string;
   name: string;
@@ -144,6 +149,10 @@ export const api = {
   login: (email: string, password: string) =>
     request<{ token: string; user: User }>('POST', '/api/auth/login', { email, password }, { auth: false }),
   logout: () => request<void>('POST', '/api/auth/logout'),
+  authProviders: () => request<AuthProviders>('GET', '/api/auth/providers', undefined, { auth: false }),
+  ldapLogin: (username: string, password: string) =>
+    request<{ token: string; user: User }>('POST', '/api/auth/ldap/login', { username, password }, { auth: false }),
+  ssoExchange: (code: string) => request<{ token: string; user: User }>('POST', '/api/auth/sso/exchange', { code }, { auth: false }),
   me: () => request<{ user: User; storage: Storage }>('GET', '/api/me'),
 
   node: (id: string) => request<{ node: NodeDto }>('GET', `/api/nodes/${id}`),

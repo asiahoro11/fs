@@ -12,3 +12,4 @@ export { openDb } from './db';
 export * as uploads from './uploads';
 export * as quota from './quota';
 export * as groups from './groups';
+export { loginExternal, startSession, type ExternalLogin } from './identity';

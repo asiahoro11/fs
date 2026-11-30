@@ -894,3 +894,33 @@ ul.public-list .name-btn {
   margin: 1.25rem 0 0.5rem;
   font-size: 0.95rem;
 }
+
+/* ------------------------------------------------------------ single sign-on */
+a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-decoration: none;
+  cursor: pointer;
+}
+a.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+a.button.block {
+  width: 100%;
+}
+.sso-btn {
+  margin-bottom: 0.5rem;
+}
+.sso-or {
+  text-align: center;
+  margin: 0.5rem 0;
+}

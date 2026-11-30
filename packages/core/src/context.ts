@@ -22,6 +22,8 @@ export interface Config {
   /** Trust the X-Forwarded-For header (set only behind a reverse proxy that overwrites it). */
   /** Storage quota per drive owner in bytes; 0 = unlimited. Overridable per user. */
   defaultQuotaBytes: number;
+  /** false = the built-in email/password login and sign-up are refused (SSO / directory only). */
+  localLogin: boolean;
   trustProxy: boolean;
   rateLimits: RateLimits;
 }
@@ -37,6 +39,7 @@ export function defaultConfig(over: Partial<Config> & { dataDir: string }): Conf
     versionKeepLast: 0,
     versionKeepMs: 0,
     defaultQuotaBytes: 0,
+    localLogin: true,
     trustProxy: false,
     rateLimits: defaultRateLimits(),
     ...over,
@@ -72,6 +75,13 @@ export class Events {
   }
 }
 
+/** Sign-in methods a plugin offers; listed publicly so the login page can render them. */
+export interface AuthProviderInfo {
+  id: string;
+  type: 'oidc' | 'ldap';
+  label: string;
+}
+
 export interface Ctx {
   config: Config;
   db: DB;
@@ -80,6 +90,7 @@ export interface Ctx {
   mutex: Mutex;
   events: Events;
   limits: ReturnType<typeof createLimiters>;
+  authProviders: AuthProviderInfo[];
 }
 
 export function createContext(config: Config, overrides: { blobs?: BlobStore } = {}): Ctx {
@@ -91,5 +102,6 @@ export function createContext(config: Config, overrides: { blobs?: BlobStore } =
     mutex: new Mutex(),
     events: new Events(),
     limits: createLimiters(config.rateLimits),
+    authProviders: [],
   };
 }

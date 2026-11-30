@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RateLimiter, createApp, createContext, defaultConfig, files, type Ctx } from '../src';
+import { RateLimiter, createApp, createContext, defaultConfig, files, loginExternal, type Ctx, type ExternalLogin } from '../src';
 
 let dir: string;
 let ctx: Ctx;
@@ -62,6 +62,93 @@ async function signup(email: string): Promise<Client> {
     text: async (p) => (await req('GET', p)).text(),
   };
 }
+
+describe('external identities (SSO / directory)', () => {
+  const base = (over: Partial<ExternalLogin> = {}): ExternalLogin => ({
+    provider: 'ldap',
+    subject: 'guid-1',
+    email: 'Dir.User@Corp.Example',
+    name: 'Dir User',
+    emailVerified: true,
+    policy: { autoProvision: true, linkByEmail: false },
+    ...over,
+  });
+  const me = async (token: string) => (await app.request('/api/me', { headers: { authorization: `Bearer ${token}` } })).json();
+
+  it('provisions a user on first login (never admin by being first), then reuses it', async () => {
+    const a = await loginExternal(ctx, base());
+    expect(a.user.email).toBe('dir.user@corp.example');
+    expect(a.user.isAdmin).toBe(false);
+    expect((await me(a.token)).user.id).toBe(a.user.id);
+    const b = await loginExternal(ctx, base({ name: 'Renamed' }));
+    expect(b.user.id).toBe(a.user.id);
+    expect(b.user.name).toBe('Renamed');
+    expect((ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n).toBe(1);
+    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM nodes WHERE owner_id = ? AND parent_id IS NULL').get(a.user.id)).toEqual({ n: 1 });
+  });
+
+  it('matches by (provider, subject), so an email change at the provider does not create or hijack accounts', async () => {
+    const a = await loginExternal(ctx, base());
+    const b = await loginExternal(ctx, base({ email: 'new.address@corp.example' }));
+    expect(b.user.id).toBe(a.user.id);
+    expect(b.user.email).toBe('dir.user@corp.example'); // login key untouched
+    const other = await loginExternal(ctx, base({ subject: 'guid-2', email: 'someone.else@corp.example' }));
+    expect(other.user.id).not.toBe(a.user.id);
+    const sameSubjectOtherProvider = await loginExternal(ctx, base({ provider: 'oidc', email: 'third@corp.example' }));
+    expect(sameSubjectOtherProvider.user.id).not.toBe(a.user.id);
+  });
+
+  it('refuses to merge into an existing local account unless linking is on AND the email is verified', async () => {
+    await signup('local@example.com');
+    const attempt = (over: Partial<ExternalLogin>) => loginExternal(ctx, base({ email: 'local@example.com', ...over }));
+    await expect(attempt({})).rejects.toMatchObject({ status: 409, code: 'account_exists' });
+    await expect(attempt({ policy: { autoProvision: true, linkByEmail: true }, emailVerified: false })).rejects.toMatchObject({ code: 'account_exists' });
+    const linked = await attempt({ policy: { autoProvision: true, linkByEmail: true } });
+    expect(linked.user.email).toBe('local@example.com');
+    // once linked, the identity is what matters
+    expect((await attempt({ email: 'whatever@example.com' })).user.id).toBe(linked.user.id);
+  });
+
+  it('honours autoProvision=false, rejects missing/invalid email, and syncs admin only when told', async () => {
+    await expect(loginExternal(ctx, base({ policy: { autoProvision: false, linkByEmail: false } }))).rejects.toMatchObject({ code: 'not_provisioned' });
+    await expect(loginExternal(ctx, base({ email: '' }))).rejects.toMatchObject({ code: 'no_email' });
+    await expect(loginExternal(ctx, base({ email: 'not-an-email' }))).rejects.toMatchObject({ code: 'no_email' });
+
+    const u = await loginExternal(ctx, base({ isAdmin: true }));
+    expect(u.user.isAdmin).toBe(true);
+    expect((await loginExternal(ctx, base())).user.isAdmin).toBe(true); // undefined = leave alone
+    expect((await loginExternal(ctx, base({ isAdmin: false }))).user.isAdmin).toBe(false); // mapping says no longer admin
+  });
+
+  it('gives sessions the requested lifetime; the password of a provisioned user is unusable', async () => {
+    const s = await loginExternal(ctx, base({ sessionTtlMs: 5000 }));
+    const row = ctx.db.prepare('SELECT created_at, expires_at FROM sessions').get() as { created_at: number; expires_at: number };
+    expect(row.expires_at - row.created_at).toBe(5000);
+    const res = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: s.user.email, password: '' }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('localLogin=false refuses password login and sign-up; /api/auth/providers describes the options', async () => {
+    ctx.authProviders.push({ id: 'ldap', type: 'ldap', label: 'Corp directory' });
+    expect(await (await app.request('/api/auth/providers')).json()).toEqual({
+      local: true,
+      registration: true,
+      providers: [{ id: 'ldap', type: 'ldap', label: 'Corp directory' }],
+    });
+    ctx.config.localLogin = false;
+    const post = (p: string) =>
+      app.request(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@b.co', name: 'a', password: 'password123' }) });
+    expect((await post('/api/auth/login')).status).toBe(403);
+    const reg = await post('/api/auth/register');
+    expect(reg.status).toBe(403);
+    expect((await reg.json()).error.code).toBe('local_login_disabled');
+    expect((await (await app.request('/api/auth/providers')).json()).registration).toBe(false);
+  });
+});
 
 describe('groups', () => {
   async function setup() {

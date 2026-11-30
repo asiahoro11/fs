@@ -144,6 +144,17 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX group_permissions_group ON group_permissions(group_id);
   `,
+  /* 5: external identities (LDAP / OIDC). Users are matched by (provider, subject), never by email alone. */ `
+  CREATE TABLE identities (
+    provider TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    last_login_at INTEGER NOT NULL,
+    PRIMARY KEY (provider, subject)
+  );
+  CREATE INDEX identities_user ON identities(user_id);
+  `,
 ];
 
 export function openDb(path: string): DB {

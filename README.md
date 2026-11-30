@@ -21,6 +21,7 @@ Developing the UI with hot reload: run `npm run dev` (API on :3000) and, in anot
 | `FS_ALLOW_REGISTRATION` | `true` | the first account is always allowed and becomes admin |
 | `FS_DEFAULT_QUOTA_GB` | `0` | storage quota per account (0 = unlimited); admins can override per user |
 | `FS_TRUST_PROXY` | `false` | set `true` only behind a reverse proxy that **overwrites** `X-Forwarded-For`; rate limits then key on its last entry |
+| `FS_LOCAL_LOGIN` | `true` | `false` disables email+password login and sign-up (use with SSO) |
 | `FS_RATE_LIMIT` | `true` | `false` turns all rate limits off |
 | `FS_WEB_DIR` | `apps/web/dist` | built web UI served by the API process |
 
@@ -74,6 +75,7 @@ Files over 8 MB are uploaded in 8 MB chunks with the tus protocol, so any tus cl
 - **Rate limits** (in memory, per process; `429` + `Retry-After`). Per client IP: 30 failed logins / 15 min (plus 10 per email), 20 registrations / h, 20 wrong share-link passwords / 15 min (and 100 per link), 100 invalid bearer tokens / 15 min. Without `FS_TRUST_PROXY` the socket address is used, so behind a proxy everyone shares one bucket. Multi-node deployments need a shared store (swap `ctx.limits` from a plugin).
 - **Online editing.** Text-like files (txt, md, json, csv, source code, … up to 1 MiB, valid UTF-8) open in a built-in editor (the *Edit* button; viewers get it read-only). *Save* (Ctrl/Cmd+S) appends a version via `PUT /api/nodes/:id/content?baseVersion=N`; if someone saved in between you get `409 version_conflict` and nothing is overwritten (reload, or overwrite — the other version stays in history). Unsaved changes are guarded on in-app navigation and reload. For Word/Excel/PowerPoint see [docs/ONLYOFFICE.md](docs/ONLYOFFICE.md): a deployment guide with caveats; the integration itself is not built.
 - **Moving.** Select items and use *Move*, or drag rows (or the whole selection) onto a folder row or a breadcrumb. Drag-and-drop is mouse-only; the checkbox + *Move* dialog is the keyboard path.
+- **Single sign-on.** LDAP / Active Directory password login and OpenID Connect (Entra ID, Okta, Keycloak, Google…), see [docs/SSO.md](docs/SSO.md). People are matched by the provider's immutable id, never by email; nobody becomes admin by signing in first; `FS_LOCAL_LOGIN=false` makes it SSO-only. Tested against in-process fakes only — follow the verification checklist in the guide before relying on it.
 - **Trash.** Delete = trash (hides the whole subtree). Purge deletes metadata; `gcBlobs` reclaims unreferenced blob files (admin: `POST /api/admin/gc`).
 
 ## API (all JSON, `Authorization: Bearer <token>` unless noted)

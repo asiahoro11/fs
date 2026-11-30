@@ -12,6 +12,7 @@
   "dependencies": {
     "@fs/core": "*",
     "@hono/node-server": "^1.19.0",
-    "@fs/storage-s3": "*"
+    "@fs/storage-s3": "*",
+    "@fs/auth-sso": "*"
   }
 }

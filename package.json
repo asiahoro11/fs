@@ -17,7 +17,10 @@
     "build": "npm run build -w @fs/web"
   },
   "devDependencies": {
+    "@types/ldapjs": "^3.0.6",
     "@types/node": "^24.0.0",
+    "ldapjs": "^3.0.7",
+    "oauth2-mock-server": "^8.2.3",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"

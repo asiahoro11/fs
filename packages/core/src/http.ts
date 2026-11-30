@@ -20,6 +20,8 @@ export type Env = { Variables: { user: User; token: string } };
 export interface Plugin {
   name: string;
   setup(ctx: Ctx, app: Hono<Env>): void;
+  /** Routes that must work WITHOUT a session (login flows). Called before the auth middleware is installed. */
+  setupPublic?(ctx: Ctx, app: Hono<Env>): void;
 }
 
 const bearer = (c: Context): string | null => {
@@ -97,7 +99,7 @@ function fileResponse(
  * Client address for rate limiting. Behind a reverse proxy (`trustProxy`) this is the LAST
  * X-Forwarded-For entry, i.e. the one our own proxy appended; earlier entries are client-controlled.
  */
-function clientIp(ctx: Ctx, c: Context): string {
+export function clientIp(ctx: Ctx, c: Context): string {
   if (ctx.config.trustProxy) {
     const xff = c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim();
     if (xff) return xff;
@@ -190,7 +192,19 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   app.get('/healthz', (c) => c.json({ ok: true }));
 
   // ------------------------------------------------ public: auth
+  // What the login page may offer. Never exposes secrets, only labels.
+  app.get('/api/auth/providers', (c) =>
+    c.json({
+      local: ctx.config.localLogin,
+      registration: ctx.config.localLogin && ctx.config.allowRegistration,
+      providers: ctx.authProviders,
+    }),
+  );
+  const requireLocal = () => {
+    if (!ctx.config.localLogin) throw new AppError(403, 'local_login_disabled', 'Use the configured single sign-on instead');
+  };
   app.post('/api/auth/register', async (c) => {
+    requireLocal();
     const input = await body(
       c,
       z.object({
@@ -205,6 +219,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   });
 
   app.post('/api/auth/login', async (c) => {
+    requireLocal();
     const { email, password } = await body(c, z.object({ email: z.string(), password: z.string() }));
     const ip = clientIp(ctx, c);
     ctx.limits.loginFailIp.assert(ip);
@@ -276,6 +291,8 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     const { node, version, open } = files.openDownload(ctx, link.user, link.nodeId, link.version);
     return fileResponse(c, open, { name: node.name, size: version.size, mime: version.mime, hash: version.blob_hash });
   });
+
+  for (const plugin of plugins) plugin.setupPublic?.(ctx, app);
 
   // ------------------------------------------------ authenticated
   app.use('/api/*', async (c, next) => {

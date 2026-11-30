@@ -5,12 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp, createContext, defaultConfig, disabledRateLimits, files, uploads } from '@fs/core';
+import { ssoPluginFromEnv } from '@fs/auth-sso';
 
 const config = defaultConfig({
   dataDir: process.env.FS_DATA_DIR ?? './data',
   maxUploadBytes: Number(process.env.FS_MAX_UPLOAD_BYTES ?? 5 * 1024 ** 3),
   allowRegistration: process.env.FS_ALLOW_REGISTRATION !== 'false',
   defaultQuotaBytes: Math.round(Number(process.env.FS_DEFAULT_QUOTA_GB ?? 0) * 1024 ** 3),
+  localLogin: process.env.FS_LOCAL_LOGIN !== 'false',
   trustProxy: process.env.FS_TRUST_PROXY === 'true',
   ...(process.env.FS_RATE_LIMIT === 'false' ? { rateLimits: disabledRateLimits() } : {}),
   versionKeepLast: Number(process.env.FS_VERSION_KEEP_LAST ?? 0),
@@ -23,8 +25,15 @@ if (storage !== 'local' && storage !== 's3') throw new Error(`Unknown FS_STORAGE
 const blobs = storage === 's3' ? (await import('@fs/storage-s3')).s3BlobStoreFromEnv(process.env, config.dataDir) : undefined;
 console.log(`blob storage: ${storage}${storage === 's3' ? ` (bucket ${process.env.FS_S3_BUCKET})` : ''}`);
 
+// LDAP / Active Directory and OIDC sign-in (see docs/SSO.md). A bad configuration stops the server at startup.
+const sso = ssoPluginFromEnv(process.env);
+if (!sso && !config.localLogin) {
+  throw new Error('FS_LOCAL_LOGIN=false but no LDAP/OIDC sign-in is configured: nobody could log in');
+}
+if (sso) console.log(`single sign-on enabled (local password login ${config.localLogin ? 'also on' : 'OFF'})`);
+
 const ctx = createContext(config, { blobs });
-const app = createApp(ctx);
+const app = createApp(ctx, sso ? [sso] : []);
 
 // Discard abandoned resumable uploads (on start, then hourly).
 const sweep = () => uploads.sweepUploads(ctx).catch((err) => console.error('upload sweep failed', err));

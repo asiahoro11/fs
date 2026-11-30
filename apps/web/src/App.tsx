@@ -15,13 +15,28 @@ export function App() {
   const path = usePath();
   const route = parse(path);
   const [user, setUser] = useState<User | null>(null);
-  const [checking, setChecking] = useState(hasToken());
+  // Returning from single sign-on: /?sso=<one-time code> (or ?sso_error=<code>). Read once, then clean the URL.
+  const [sso] = useState(() => {
+    const q = new URLSearchParams(location.search);
+    return { code: q.get('sso'), error: q.get('sso_error') ?? undefined };
+  });
+  const [ssoError, setSsoError] = useState<string | undefined>(sso.error);
+  const [checking, setChecking] = useState(hasToken() || !!sso.code);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setToken(null);
       setUser(null);
     });
+    if (sso.code || sso.error) history.replaceState(null, '', location.pathname);
+    if (sso.code) {
+      api
+        .ssoExchange(sso.code)
+        .then((r) => (setToken(r.token), setUser(r.user)))
+        .catch(() => setSsoError('login_expired'))
+        .finally(() => setChecking(false));
+      return;
+    }
     if (!hasToken()) return;
     api
       .me()
@@ -32,7 +47,7 @@ export function App() {
 
   if (route.page === 'public') return <PublicShare token={route.token} />;
   if (checking) return null;
-  if (!user) return <Login onLogin={setUser} />;
+  if (!user) return <Login onLogin={setUser} initialError={ssoError} />;
 
   return (
     <UploadProvider>
