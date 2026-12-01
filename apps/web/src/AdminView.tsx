@@ -21,7 +21,7 @@ export function AdminView({ me }: { me: User }) {
         <h1>{t('admin')}</h1>
       </div>
       <div role="tablist" className="tabs admin-tabs">
-        {(['users', 'groups', 'audit', 'overview', 'host'] as const).map((k) => (
+        {(['host', 'users', 'groups', 'audit', 'overview'] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'active' : undefined} onClick={() => setTab(k)}>
             {t(k === 'users' ? 'adminUsers' : k === 'groups' ? 'adminGroups' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : 'adminHost')}
           </button>

@@ -1065,13 +1065,34 @@ button.danger-text {
 .stat.wide {
   grid-column: span 2;
 }
-.stat progress {
+.gauge {
+  display: block;
   width: 100%;
-  height: 8px;
-  accent-color: var(--accent);
+  max-width: 11rem;
+  margin: 0.1rem auto 0;
 }
-.stat progress.full {
-  accent-color: #c0392b;
+.gauge path {
+  fill: none;
+  stroke-width: 11;
+  stroke-linecap: round;
+}
+.gauge-track {
+  stroke: var(--border);
+}
+.gauge-fill {
+  stroke: var(--accent);
+}
+.gauge.warn .gauge-fill {
+  stroke: var(--danger);
+}
+.gauge-text {
+  font-size: 20px;
+  font-weight: 600;
+  fill: currentColor;
+}
+.stat.wide > strong,
+.stat.wide > small {
+  text-align: center;
 }
 .spark {
   width: 100%;

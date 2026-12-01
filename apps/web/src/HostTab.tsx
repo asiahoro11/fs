@@ -26,8 +26,19 @@ function Sparkline({ values, label }: { values: number[]; label: string }) {
   );
 }
 
-function Meter({ pct, label, warn }: { pct: number; label: string; warn?: boolean }) {
-  return <progress value={Math.round(pct)} max={100} className={warn ? 'full' : undefined} aria-label={label} />;
+/** Half-donut gauge: 0-100 along a semicircle, `text` in the middle, red when `warn`. */
+function Gauge({ pct, text, label, warn }: { pct: number; text: string; label: string; warn?: boolean }) {
+  const v = Math.min(100, Math.max(0, Number.isFinite(pct) ? pct : 0));
+  const arc = 'M 10 60 A 50 50 0 0 1 110 60'; // centre (60,60), radius 50: the top half of a circle
+  return (
+    <svg className={warn ? 'gauge warn' : 'gauge'} viewBox="0 0 120 72" role="img" aria-label={`${label}: ${text}`}>
+      <path d={arc} className="gauge-track" pathLength={100} />
+      {v > 0 && <path d={arc} className="gauge-fill" pathLength={100} strokeDasharray={`${v} 100`} />}
+      <text x="60" y="56" textAnchor="middle" className="gauge-text">
+        {text}
+      </text>
+    </svg>
+  );
 }
 
 /** Live view of the machine the server runs on: refreshes every few seconds while the tab is visible. */
@@ -93,8 +104,7 @@ export function HostTab() {
       <div className="stats">
         <div className="stat wide">
           <small>{t('hostCpu')}</small>
-          <strong>{s.cpu.usagePct}%</strong>
-          <Meter pct={s.cpu.usagePct} label={t('hostCpu')} warn={s.cpu.usagePct >= 90} />
+          <Gauge pct={s.cpu.usagePct} text={`${s.cpu.usagePct}%`} label={t('hostCpu')} warn={s.cpu.usagePct >= 90} />
           <Sparkline values={cpuHist} label={t('hostCpu')} />
           <div className="cores" aria-hidden="true">
             {s.cpu.perCore.map((c, i) => (
@@ -104,20 +114,20 @@ export function HostTab() {
         </div>
         <div className="stat wide">
           <small>{t('hostMemory')}</small>
+          <Gauge pct={memPct} text={`${Math.round(memPct)}%`} label={t('hostMemory')} warn={memPct >= 92} />
           <strong>
             {formatSize(s.memory.used)} / {formatSize(s.memory.total)}
           </strong>
-          <Meter pct={memPct} label={t('hostMemory')} warn={memPct >= 92} />
           <Sparkline values={memHist} label={t('hostMemory')} />
         </div>
         <div className="stat wide">
           <small>{t('hostDisk')}</small>
           {s.disk ? (
             <>
+              <Gauge pct={diskPct} text={`${Math.round(diskPct)}%`} label={t('hostDisk')} warn={s.warnings.some((w) => w.startsWith('disk_'))} />
               <strong>
                 {t('hostFree', { size: formatSize(s.disk.free) })} / {formatSize(s.disk.total)}
               </strong>
-              <Meter pct={diskPct} label={t('hostDisk')} warn={s.warnings.some((w) => w.startsWith('disk_'))} />
               <small className="muted" title={s.disk.path}>
                 {t('hostDataDisk')}
               </small>
@@ -126,8 +136,15 @@ export function HostTab() {
             <strong>—</strong>
           )}
         </div>
-        <div className="stat">
+        <div className="stat wide">
           <small>{t('hostLoad')}</small>
+          {/* 100% = every core busy; red above 1.5 per core, the same point where the warning appears */}
+          <Gauge
+            pct={s.host.cpuCount > 0 ? (s.host.load[0] / s.host.cpuCount) * 100 : 0}
+            text={String(s.host.load[0])}
+            label={t('hostLoad')}
+            warn={s.host.cpuCount > 0 && s.host.load[0] > s.host.cpuCount * 1.5}
+          />
           <strong>{s.host.load.join(' · ')}</strong>
           <small className="muted">{t('hostLoadNote', { n: s.host.cpuCount })}</small>
         </div>
