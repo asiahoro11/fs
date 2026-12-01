@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { routePath } from 'hono/route';
 import { z, ZodError } from 'zod';
 import { requireRole } from './acl';
 import * as admin from './admin';
@@ -168,8 +169,60 @@ const versionParam = (c: Context): number | undefined => {
   return n;
 };
 
+/** Error code of the response, remembered by onError so the access log can show why a request failed. */
+const errorCodes = new WeakMap<Request, string>();
+
+/**
+ * One access-log line. The ROUTE PATTERN is logged (`/api/s/:token/nodes/:id/content`), never the real URL: share links,
+ * download links and upload ids are credentials, and query strings can hold names. Nothing from headers or bodies.
+ */
+export function accessLogLine(f: { time: Date; ip: string; method: string; route: string; status: number; ms: number; user?: string; err?: string }): string {
+  return [
+    f.time.toISOString(),
+    f.ip,
+    f.method,
+    f.route,
+    f.status,
+    `${f.ms}ms`,
+    f.user ? `user=${f.user.slice(0, 8)}` : '',
+    f.err ? `err=${f.err}` : '',
+  ]
+    .filter((x) => x !== '')
+    .join(' ');
+}
+
 export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   const app = new Hono<Env>();
+
+  // Access log (opt-in via config.accessLog). API calls are always logged; anything else (static files) only when it failed.
+  if (ctx.config.accessLog) {
+    const write = ctx.config.accessLog;
+    app.use('*', async (c, next) => {
+      const t0 = Date.now();
+      try {
+        await next();
+      } finally {
+        const path = c.req.path;
+        const status = c.res.status;
+        if (path !== '/healthz' && (path.startsWith('/api/') || status >= 400)) {
+          const pattern = routePath(c);
+          const route = pattern && !pattern.endsWith('*') ? pattern : path.startsWith('/api/') ? '/api/*' : '(static)';
+          write(
+            accessLogLine({
+              time: new Date(),
+              ip: clientIp(ctx, c),
+              method: c.req.method,
+              route,
+              status,
+              ms: Date.now() - t0,
+              user: c.get('user')?.id,
+              err: errorCodes.get(c.req.raw),
+            }),
+          );
+        }
+      }
+    });
+  }
 
   // Cheap request/error counters for the admin host-status page.
   app.use('*', async (c, next) => {
@@ -189,14 +242,17 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
 
   app.onError((err, c) => {
     if (err instanceof AppError) {
+      errorCodes.set(c.req.raw, err.code);
       return c.json({ error: { code: err.code, message: err.message } }, err.status as 400, {
         ...(err.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {}),
       });
     }
     if (err instanceof ZodError) {
+      errorCodes.set(c.req.raw, 'invalid_request');
       return c.json({ error: { code: 'invalid_request', message: z.prettifyError(err) } }, 400);
     }
     console.error(err);
+    errorCodes.set(c.req.raw, 'internal');
     return c.json({ error: { code: 'internal', message: 'Internal error' } }, 500);
   });
 

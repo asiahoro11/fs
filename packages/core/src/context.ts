@@ -26,6 +26,8 @@ export interface Config {
   /** false = the built-in email/password login and sign-up are refused (SSO / directory only). */
   localLogin: boolean;
   trustProxy: boolean;
+  /** Receives one line per API request / error (see accessLogLine). undefined = no access log. */
+  accessLog?: (line: string) => void;
   rateLimits: RateLimits;
 }
 

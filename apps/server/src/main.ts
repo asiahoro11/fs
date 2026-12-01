@@ -16,6 +16,8 @@ const config = defaultConfig({
   defaultQuotaBytes: Math.round(Number(process.env.FS_DEFAULT_QUOTA_GB ?? 0) * 1024 ** 3),
   localLogin: process.env.FS_LOCAL_LOGIN !== 'false',
   trustProxy: process.env.FS_TRUST_PROXY === 'true',
+  // One line per API request on stdout (journald under systemd). FS_ACCESS_LOG=false turns it off.
+  ...(process.env.FS_ACCESS_LOG === 'false' ? {} : { accessLog: (line: string) => console.log(line) }),
   ...(process.env.FS_RATE_LIMIT === 'false' ? { rateLimits: disabledRateLimits() } : {}),
   versionKeepLast: Number(process.env.FS_VERSION_KEEP_LAST ?? 0),
   versionKeepMs: Number(process.env.FS_VERSION_KEEP_DAYS ?? 0) * 24 * 3600 * 1000,

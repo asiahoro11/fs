@@ -26,6 +26,7 @@ Developing the UI with hot reload: run `npm run dev` (API on :3000) and, in anot
 | `FS_ONLYOFFICE_URL` / `FS_ONLYOFFICE_JWT_SECRET` | – | turn on Office editing, see docs/ONLYOFFICE.md |
 | `FS_DATABASE_URL` | – | `postgres://…` to use PostgreSQL instead of SQLite, see docs/POSTGRES.md |
 | `FS_LOCAL_LOGIN` | `true` | `false` disables email+password login and sign-up (use with SSO) |
+| `FS_ACCESS_LOG` | `true` | one line per API request on stdout (`time ip METHOD /route status ms user=… err=…`); logs the route pattern, never real URLs, tokens or query strings. `false` turns it off. Under systemd: `journalctl --user -u fs -f` |
 | `FS_RATE_LIMIT` | `true` | `false` turns all rate limits off |
 | `FS_WEB_DIR` | `apps/web/dist` | built web UI served by the API process |
 
