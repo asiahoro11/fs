@@ -90,9 +90,15 @@ docker compose up -d --build
 
 ## 7. 發佈映像檔（維護者）
 
+[.github/workflows/docker.yml](../.github/workflows/docker.yml) 會自動處理：
+
+- **push 到 main、pull request**：跑 typecheck、lint、測試，再建置映像檔、啟動它並檢查 `/healthz` 與網頁（只驗證，不發佈）。
+- **推 `vX.Y.Z` 標籤**：通過上面的檢查後，發佈 `ghcr.io/<owner>/fs-core` 的 `X.Y.Z`、`X.Y`、`latest`（amd64 與 arm64）。
+
 ```bash
-docker build -t ghcr.io/<owner>/fs-core:0.1.0 -t ghcr.io/<owner>/fs-core:latest .
-docker push ghcr.io/<owner>/fs-core:0.1.0
+git tag v0.1.0 && git push origin v0.1.0
 ```
 
+第一次發佈後，到 GitHub 的 Packages 把 `fs-core` 設為 **Public**，別人才能不登入就拉取。
 使用者只要在 `.env` 設 `FS_IMAGE=ghcr.io/<owner>/fs-core:0.1.0`，就不必 clone 後自己建置。版本號請與 git tag 一致。
+Pro 的 Dockerfile 以 digest 釘住：`docker buildx imagetools inspect ghcr.io/<owner>/fs-core:0.1.0`。
