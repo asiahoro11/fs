@@ -3,6 +3,7 @@ import { all, migrate, one, type Db } from './db';
 /** Every table, parents before children, so foreign keys hold while copying. */
 export const COPY_ORDER = [
   'users',
+  'recovery_codes',
   'sessions',
   'blobs',
   'nodes',

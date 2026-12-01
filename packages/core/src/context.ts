@@ -28,6 +28,10 @@ export interface Config {
   trustProxy: boolean;
   /** Receives one line per API request / error (see accessLogLine). undefined = no access log. */
   accessLog?: (line: string) => void;
+  /** 64 hex chars protecting TOTP secrets at rest; default: a key file created in the data dir (see totp.ts). */
+  totpKey?: string;
+  /** Administrators must have two-step sign-in enabled to use the admin console. */
+  require2faAdmin?: boolean;
   rateLimits: RateLimits;
 }
 

@@ -142,7 +142,7 @@ describe('admin console', () => {
     }
     expect((await patch(root, rootId, { quotaBytes: 5, name: 'Root Admin' })).status).toBe(200); // harmless changes are fine
     // defence in depth for a stale/impersonated actor: the sole active admin cannot be removed
-    const ghost: User = { id: 'ghost', email: 'ghost@x.co', name: 'g', isAdmin: true, rootId: 'r' };
+    const ghost: User = { id: 'ghost', email: 'ghost@x.co', name: 'g', isAdmin: true, rootId: 'r', twoFactor: false };
     await expect(admin.updateUser(ctx, ghost, rootId, { isAdmin: false })).rejects.toThrowError(/last active administrator/);
     await expect(admin.updateUser(ctx, ghost, rootId, { disabled: true })).rejects.toThrowError(/last active administrator/);
     const admins = await signup('second@example.com');

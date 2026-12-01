@@ -3,6 +3,7 @@ import { inTx, type Ctx } from './context';
 import { isUniqueViolation, one, run } from './db';
 import { AppError } from './errors';
 import { hashPassword, randomToken, sha256, verifyPassword } from './security';
+import { createChallenge } from './twofactor';
 import type { User, UserRow } from './types';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -15,13 +16,13 @@ const failures = new Map<string, { count: number; resetAt: number }>();
 const MAX_FAILURES = 10;
 const WINDOW_MS = 15 * 60 * 1000;
 
-function checkLoginRate(email: string): void {
+export function checkLoginRate(email: string): void {
   const f = failures.get(email);
   if (f && f.resetAt > Date.now() && f.count >= MAX_FAILURES) {
     throw new AppError(429, 'too_many_attempts', 'Too many failed attempts, try again later');
   }
 }
-function recordFailure(email: string): void {
+export function recordFailure(email: string): void {
   const now = Date.now();
   const f = failures.get(email);
   if (!f || f.resetAt <= now) failures.set(email, { count: 1, resetAt: now + WINDOW_MS });
@@ -35,7 +36,7 @@ export async function toUser(ctx: Ctx, row: UserRow): Promise<User> {
     row.id,
   );
   if (!root) throw new Error(`user ${row.id} has no root folder`);
-  return { id: row.id, email: row.email, name: row.name, isAdmin: !!row.is_admin, rootId: root.id };
+  return { id: row.id, email: row.email, name: row.name, isAdmin: !!row.is_admin, rootId: root.id, twoFactor: !!row.totp_enabled };
 }
 
 /** Insert a user and their (empty) root folder. The caller wraps this in a transaction. */
@@ -92,11 +93,28 @@ export async function register(
   return toUser(ctx, (await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id))!);
 }
 
-export async function login(
-  ctx: Ctx,
-  emailRaw: string,
-  password: string,
-): Promise<{ token: string; user: User }> {
+export type LoginResult = { token: string; user: User } | { twoFactor: true; challenge: string };
+
+/** Start a session for a user whose identity (and second step, if any) has been proven. */
+export async function issueSession(ctx: Ctx, row: UserRow): Promise<{ token: string; user: User }> {
+  const token = randomToken();
+  const now = Date.now();
+  await run(
+    ctx.db,
+    'INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES (?,?,?,?)',
+    sha256(token),
+    row.id,
+    now,
+    now + ctx.config.sessionTtlMs,
+  );
+  return { token, user: await toUser(ctx, row) };
+}
+
+/**
+ * Password step. For an account with two-step sign-in on, no session is issued: the caller gets a short-lived challenge
+ * to exchange, together with a code from the authenticator app, at `completeTwoFactorLogin`.
+ */
+export async function login(ctx: Ctx, emailRaw: string, password: string): Promise<LoginResult> {
   const email = emailRaw.trim().toLowerCase();
   checkLoginRate(email);
   const row = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE email = ?', email);
@@ -109,17 +127,8 @@ export async function login(
   // Only after the password is proven, so this does not reveal which addresses have accounts.
   if (row.disabled_at !== null) throw new AppError(403, 'account_disabled', 'This account has been disabled');
   failures.delete(email);
-  const token = randomToken();
-  const now = Date.now();
-  await run(
-    ctx.db,
-    'INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES (?,?,?,?)',
-    sha256(token),
-    row.id,
-    now,
-    now + ctx.config.sessionTtlMs,
-  );
-  return { token, user: await toUser(ctx, row) };
+  if (row.totp_enabled) return { twoFactor: true, challenge: createChallenge(row.id) };
+  return issueSession(ctx, row);
 }
 
 export async function authenticate(ctx: Ctx, token: string): Promise<User | null> {

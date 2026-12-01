@@ -9,6 +9,8 @@ export interface User {
   name: string;
   isAdmin: boolean;
   rootId: string;
+  /** Two-step sign-in is on for this account. */
+  twoFactor?: boolean;
 }
 /** quota 0 = unlimited */
 export interface Storage {
@@ -75,6 +77,7 @@ export interface AdminUser {
   email: string;
   name: string;
   isAdmin: boolean;
+  twoFactor?: boolean;
   disabled: boolean;
   createdAt: number;
   lastLoginAt: number | null;
@@ -226,8 +229,16 @@ const enc = encodeURIComponent;
 export const api = {
   register: (email: string, name: string, password: string) =>
     request<{ user: User }>('POST', '/api/auth/register', { email, name, password }, { auth: false }),
+  /** Password step. For an account with two-step sign-in the answer is a challenge to finish with `twoFactorLogin`. */
   login: (email: string, password: string) =>
-    request<{ token: string; user: User }>('POST', '/api/auth/login', { email, password }, { auth: false }),
+    request<{ token: string; user: User } | { twoFactor: true; challenge: string }>('POST', '/api/auth/login', { email, password }, { auth: false }),
+  twoFactorLogin: (challenge: string, code: string) =>
+    request<{ token: string; user: User }>('POST', '/api/auth/login/2fa', { challenge, code }, { auth: false }),
+  twoFactorStatus: () => request<{ enabled: boolean; recoveryCodesLeft: number }>('GET', '/api/me/2fa'),
+  twoFactorSetup: () => request<{ secret: string; uri: string }>('POST', '/api/me/2fa/setup', {}),
+  twoFactorEnable: (code: string) => request<{ recoveryCodes: string[] }>('POST', '/api/me/2fa/enable', { code }),
+  twoFactorDisable: (password: string, code: string) => request<void>('POST', '/api/me/2fa/disable', { password, code }),
+  adminResetTwoFactor: (id: string) => request<void>('POST', `/api/admin/users/${id}/reset-2fa`, {}),
   logout: () => request<void>('POST', '/api/auth/logout'),
   authProviders: () => request<AuthProviders>('GET', '/api/auth/providers', undefined, { auth: false }),
   ldapLogin: (username: string, password: string) =>

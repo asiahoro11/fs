@@ -6,6 +6,7 @@ import { requireRole } from './acl';
 import * as admin from './admin';
 import { hostStatus } from './hoststatus';
 import { authenticate, login, logout, register } from './auth';
+import { beginTwoFactorSetup, completeTwoFactorLogin, disableTwoFactor, enableTwoFactor, recoveryCodesLeft } from './twofactor';
 import type { Ctx } from './context';
 import { AppError } from './errors';
 import * as files from './files';
@@ -298,6 +299,19 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       throw e;
     }
   });
+  // Second step for accounts with two-step sign-in: the challenge from the password step plus an app / recovery code.
+  app.post('/api/auth/login/2fa', async (c) => {
+    requireLocal();
+    const { challenge, code } = await body(c, z.object({ challenge: z.string().max(200), code: z.string().max(64) }));
+    const ip = clientIp(ctx, c);
+    ctx.limits.loginFailIp.assert(ip);
+    try {
+      return c.json(await completeTwoFactorLogin(ctx, challenge, code));
+    } catch (e) {
+      if (e instanceof AppError && e.status === 401) ctx.limits.loginFailIp.record(ip);
+      throw e;
+    }
+  });
 
   // ------------------------------------------------ public: share links
   /** Open a share link, throttling password guesses per client IP and per link. */
@@ -378,6 +392,18 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   });
 
   app.get('/api/me', async (c) => c.json({ user: c.get('user'), storage: await quota.storageInfo(ctx, c.get('user').id), features: ctx.features }));
+  // Two-step sign-in for the signed-in account: set up (shows the secret once), confirm with a code, turn off.
+  app.post('/api/me/2fa/setup', async (c) => c.json(await beginTwoFactorSetup(ctx, c.get('user'))));
+  app.post('/api/me/2fa/enable', async (c) => {
+    const { code } = await body(c, z.object({ code: z.string().max(16) }));
+    return c.json({ recoveryCodes: await enableTwoFactor(ctx, c.get('user'), code) });
+  });
+  app.post('/api/me/2fa/disable', async (c) => {
+    const { password, code } = await body(c, z.object({ password: z.string().max(1024), code: z.string().max(64) }));
+    await disableTwoFactor(ctx, c.get('user'), password, code);
+    return c.body(null, 204);
+  });
+  app.get('/api/me/2fa', async (c) => c.json({ enabled: c.get('user').twoFactor, recoveryCodesLeft: await recoveryCodesLeft(ctx, c.get('user').id) }));
   app.post('/api/auth/logout', async (c) => {
     await logout(ctx, c.get('token'));
     return c.body(null, 204);
@@ -622,6 +648,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   const adminOnly = (c: Context): User => {
     const u = c.get('user');
     if (!u.isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
+    if (ctx.config.require2faAdmin && !u.twoFactor) throw new AppError(403, 'two_factor_required', 'Turn on two-step sign-in to use the admin console');
     return u;
   };
   app.get('/api/admin/overview', async (c) => c.json(await admin.overview(ctx, adminOnly(c))));
@@ -668,6 +695,10 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   app.post('/api/admin/users/:id/reset-password', async (c) => {
     const { password } = await body(c, z.object({ password: z.string().min(8).max(200) }));
     await admin.resetPassword(ctx, adminOnly(c), c.req.param('id'), password);
+    return c.body(null, 204);
+  });
+  app.post('/api/admin/users/:id/reset-2fa', async (c) => {
+    await admin.resetTwoFactor(ctx, adminOnly(c), c.req.param('id'));
     return c.body(null, 204);
   });
   app.post('/api/admin/users/:id/revoke-sessions', async (c) =>

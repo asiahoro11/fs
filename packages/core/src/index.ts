@@ -6,6 +6,8 @@ export * from './storage';
 export * as files from './files';
 export * as sharing from './sharing';
 export * as auth from './auth';
+export * as twofactor from './twofactor';
+export * as totp from './totp';
 export type { User, NodeRow, VersionRow } from './types';
 export type { Role } from './acl';
 export { requireRole, effectiveRole, atLeast } from './acl';

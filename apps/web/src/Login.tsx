@@ -13,6 +13,9 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
   const [password, setPassword] = useState('');
   const [error, setError] = useState(initialError ? err({ code: initialError }) : '');
   const [busy, setBusy] = useState(false);
+  // Set after the password step when the account has two-step verification: the code is asked on a second screen.
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState('');
 
   useEffect(() => {
     api
@@ -32,6 +35,60 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
   const showLocal = providers.local && !showLdap;
   const signUp = showLocal && mode === 'up';
 
+  if (challenge) {
+    return (
+      <main className="auth">
+        <form
+          className="card"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError('');
+            try {
+              const r = await api.twoFactorLogin(challenge, code);
+              setToken(r.token);
+              onLogin(r.user);
+            } catch (ex) {
+              setError(err(ex));
+              setCode('');
+              setBusy(false);
+              // The challenge is gone after too many tries or after 5 minutes: start over from the password.
+              const c = (ex as { code?: string })?.code;
+              if (c === 'challenge_expired' || c === 'too_many_attempts') setChallenge(null);
+            }
+          }}
+        >
+          <h1>{t('twoFactorVerifyTitle')}</h1>
+          <p className="muted">{t('twoFactorVerifyBody')}</p>
+          <label className="field">
+            <span>{t('twoFactorCodeOrRecovery')}</span>
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              autoComplete="one-time-code"
+              inputMode="text"
+              autoCapitalize="off"
+              spellCheck={false}
+              maxLength={32}
+              required
+              autoFocus
+            />
+          </label>
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+          <button type="submit" className="primary block" disabled={busy || code.trim().length < 6}>
+            {t('twoFactorVerify')}
+          </button>
+          <button type="button" className="link" onClick={() => (setChallenge(null), setCode(''), setError(''))}>
+            {t('twoFactorBack')}
+          </button>
+        </form>
+        <LangSwitch />
+      </main>
+    );
+  }
+
   return (
     <main className="auth">
       <form
@@ -43,6 +100,12 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
           try {
             if (signUp) await api.register(email, name, password);
             const r = showLdap ? await api.ldapLogin(email, password) : await api.login(email, password);
+            if ('twoFactor' in r) {
+              setChallenge(r.challenge);
+              setPassword('');
+              setBusy(false);
+              return;
+            }
             setToken(r.token);
             onLogin(r.user);
           } catch (ex) {

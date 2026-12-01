@@ -4,6 +4,7 @@ import { all, isUniqueViolation, one, run } from './db';
 import { AppError, notFound } from './errors';
 import { hashPassword } from './security';
 import { insertUser } from './auth';
+import { clearTwoFactor } from './twofactor';
 import { effectiveQuota, usedBytes, type QuotaSource } from './quota';
 import { effectiveMemberCount } from './groups';
 import type { User, UserRow } from './types';
@@ -75,6 +76,8 @@ export interface AdminUserDto {
   email: string;
   name: string;
   isAdmin: boolean;
+  /** Two-step sign-in is on. */
+  twoFactor: boolean;
   disabled: boolean;
   createdAt: number;
   lastLoginAt: number | null;
@@ -121,6 +124,7 @@ export async function listUsers(ctx: Ctx, actor: User): Promise<AdminUserDto[]> 
     email: u.email,
     name: u.name,
     isAdmin: !!u.is_admin,
+    twoFactor: !!u.totp_enabled,
     disabled: u.disabled_at !== null,
     createdAt: u.created_at,
     lastLoginAt: lastLogin.get(u.id) ?? null,
@@ -290,6 +294,15 @@ export async function resetPassword(ctx: Ctx, actor: User, userId: string, passw
     await run(ctx.db, 'DELETE FROM sessions WHERE user_id = ?', u.id); // whoever held the old password is signed out
     await recordAudit(ctx, actor, 'user.reset_password', { id: u.id, email: u.email });
   });
+}
+
+/** Lost phone and recovery codes: remove the second step so the person can sign in with their password and enrol again. */
+export async function resetTwoFactor(ctx: Ctx, actor: User, userId: string): Promise<void> {
+  requireAdmin(actor);
+  const u = await getUser(ctx, userId);
+  await clearTwoFactor(ctx, u.id);
+  await run(ctx.db, 'DELETE FROM sessions WHERE user_id = ?', u.id);
+  await recordAudit(ctx, actor, 'user.reset_2fa', { id: u.id, email: u.email });
 }
 
 export async function revokeSessions(ctx: Ctx, actor: User, userId: string): Promise<number> {

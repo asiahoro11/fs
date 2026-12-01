@@ -6,6 +6,11 @@ export interface UserRow {
   is_admin: number;
   created_at: number;
   disabled_at: number | null;
+  /** AES-GCM encrypted base32 secret; set while enrolling, `totp_enabled` says whether it is in force. */
+  totp_secret: string | null;
+  totp_enabled: number;
+  /** Last accepted 30 s time step, so a code cannot be replayed. */
+  totp_last_step: number | null;
 }
 
 export interface NodeRow {
@@ -40,4 +45,6 @@ export interface User {
   name: string;
   isAdmin: boolean;
   rootId: string;
+  /** Two-step (TOTP) sign-in is on for this account. */
+  twoFactor: boolean;
 }

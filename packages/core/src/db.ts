@@ -477,6 +477,17 @@ const MIGRATIONS: string[] = [
   /* 9: a portable tie-breaker for audit entries made in the same millisecond (was SQLite's rowid) */ `
   ALTER TABLE admin_audit ADD COLUMN ord INTEGER;
   `,
+  /* 10: two-step sign-in (TOTP) and single-use recovery codes (stored as hashes) */ `
+  ALTER TABLE users ADD COLUMN totp_secret TEXT;
+  ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN totp_last_step INTEGER;
+  CREATE TABLE recovery_codes (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at INTEGER,
+    PRIMARY KEY (user_id, code_hash)
+  );
+  `,
 ];
 
 

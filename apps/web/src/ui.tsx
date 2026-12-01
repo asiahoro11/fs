@@ -25,6 +25,7 @@ const PATHS = {
   group: 'M12 4a3 3 0 100 6 3 3 0 000-6zM5 20v-1a7 7 0 0114 0v1',
   code: 'M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14',
   play: 'M7 5l12 7-12 7z',
+  shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9.5a.5.5 0 100-1 .5.5 0 000 1',
 } as const;
 export type IconName = keyof typeof PATHS;
@@ -76,11 +77,14 @@ export function Modal({
   onClose,
   children,
   wide,
+  persistent,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean | 'xl';
+  /** Cannot be dismissed with Esc / outside click / the X: only by something inside it (e.g. one-time secrets). */
+  persistent?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -103,14 +107,17 @@ export function Modal({
       className={wide === 'xl' ? 'wide xl' : wide ? 'wide' : undefined}
       aria-labelledby={titleId}
       onClose={onClose}
+      onCancel={persistent ? (e) => e.preventDefault() : undefined}
       // `closedby` is not in React's DOM typings yet; unsupported browsers still close on Esc.
-      {...({ closedby: 'any' } as object)}
+      {...({ closedby: persistent ? 'none' : 'any' } as object)}
     >
       <header className="dialog-head">
         <h1 id={titleId}>{title}</h1>
-        <button type="button" className="icon-btn" aria-label={t('close')} onClick={() => ref.current?.requestClose()}>
-          <Icon name="x" />
-        </button>
+        {!persistent && (
+          <button type="button" className="icon-btn" aria-label={t('close')} onClick={() => ref.current?.requestClose()}>
+            <Icon name="x" />
+          </button>
+        )}
       </header>
       <div className="dialog-body">{children}</div>
     </dialog>

@@ -4,6 +4,7 @@ import { AdminView } from './AdminView';
 import { EditorView } from './EditorView';
 import type { Features } from './editors';
 import { FeaturesProvider, useFeatures } from './features';
+import { SecurityDialog } from './Security';
 import { GroupsView } from './GroupsView';
 import { RecoveryView } from './RecoveryView';
 import { FolderView, SharedView, TrashView } from './Files';
@@ -149,6 +150,8 @@ function useRecoveryCount(enabled: boolean): number {
 
 function Shell({ user, onLogout, children }: { user: User; onLogout: () => void; children: React.ReactNode }) {
   const { t } = useT();
+  const [security, setSecurity] = useState(false);
+  const [twoFactor, setTwoFactor] = useState(!!user.twoFactor);
   const features = useFeatures();
   const held = useRecoveryCount(!!features.office);
   const path = usePath();
@@ -190,6 +193,9 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
               <strong>{user.name}</strong>
               <small>{user.email}</small>
             </div>
+            <button type="button" className="icon-btn" aria-label={t('twoFactorMenu')} title={`${t('twoFactorMenu')} · ${t('twoFactorTitle')}: ${twoFactor ? t('twoFactorOn') : t('twoFactorOff')}`} onClick={() => setSecurity(true)}>
+              <Icon name="shield" />
+            </button>
             <button type="button" className="icon-btn" aria-label={t('signOut')} title={t('signOut')} onClick={onLogout}>
               <Icon name="logout" />
             </button>
@@ -197,6 +203,7 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
         </div>
       </aside>
       <main className="content">{children}</main>
+      {security && <SecurityDialog user={user} onClose={() => setSecurity(false)} onChanged={() => api.me().then((r) => setTwoFactor(!!r.user.twoFactor)).catch(() => {})} />}
     </div>
   );
 }

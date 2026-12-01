@@ -44,6 +44,7 @@ type Dialog =
   | { kind: 'password'; user: AdminUser }
   | { kind: 'disable'; user: AdminUser }
   | { kind: 'sessions'; user: AdminUser }
+  | { kind: 'reset2fa'; user: AdminUser }
   | null;
 
 function UsersTab({ me }: { me: User }) {
@@ -133,6 +134,7 @@ function UsersTab({ me }: { me: User }) {
                     <div className="badges">
                       {u.disabled && <span className="badge danger">{t('adminDisabled')}</span>}
                       {self && <span className="badge soft">{t('adminYou')}</span>}
+                      {u.twoFactor && <span className="badge soft">{t('adminTwoFactor')}</span>}
                       {u.sources.map((s) => (
                         <span key={s} className="badge soft">
                           {s === 'local' ? t('adminLocal') : s.toUpperCase()}
@@ -178,6 +180,11 @@ function UsersTab({ me }: { me: User }) {
                     <button type="button" onClick={() => setDialog({ kind: 'sessions', user: u })}>
                       {t('adminSignOutEverywhere')}
                     </button>
+                    {u.twoFactor && (
+                      <button type="button" onClick={() => setDialog({ kind: 'reset2fa', user: u })}>
+                        {t('adminResetTwoFactor')}
+                      </button>
+                    )}
                     {u.sources.includes('local') && (
                       <button type="button" onClick={() => setDialog({ kind: 'password', user: u })}>
                         {t('adminResetPassword')}
@@ -215,6 +222,19 @@ function UsersTab({ me }: { me: User }) {
       )}
       {dialog?.kind === 'password' && (
         <PasswordDialog user={dialog.user} onClose={() => setDialog(null)} onSave={(p) => api.adminResetPassword(dialog.user.id, p)} />
+      )}
+      {dialog?.kind === 'reset2fa' && (
+        <ConfirmDialog
+          title={t('adminResetTwoFactorTitle', { name: dialog.user.name })}
+          message={t('adminResetTwoFactorBody')}
+          confirmLabel={t('adminResetTwoFactor')}
+          danger
+          onClose={() => setDialog(null)}
+          onConfirm={async () => {
+            await api.adminResetTwoFactor(dialog.user.id);
+            await load();
+          }}
+        />
       )}
       {dialog?.kind === 'disable' && (
         <ConfirmDialog
@@ -597,6 +617,7 @@ const ACTION_KEYS = {
   'user.disabled': 'auditUserDisabled',
   'user.enabled': 'auditUserEnabled',
   'user.reset_password': 'auditResetPassword',
+  'user.reset_2fa': 'auditReset2fa',
   'user.sessions_revoked': 'auditSessionsRevoked',
   'role.admin_granted': 'auditAdminGranted',
   'role.admin_revoked': 'auditAdminRevoked',
