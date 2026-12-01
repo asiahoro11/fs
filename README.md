@@ -3,6 +3,8 @@
 Upload / download, folders, per-user permissions, public share links, **full version history and rollback**.
 TypeScript, SQLite (built-in `node:sqlite`, no native modules) or PostgreSQL, pluggable blob storage. Licensed AGPL-3.0.
 
+**Installing on a server (繁體中文): [docs/INSTALL.md](docs/INSTALL.md)**
+
 ```bash
 npm install
 npm run build               # build the web UI (apps/web/dist)
