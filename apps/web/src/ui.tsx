@@ -80,7 +80,7 @@ export function Modal({
   title: string;
   onClose: () => void;
   children: ReactNode;
-  wide?: boolean;
+  wide?: boolean | 'xl';
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -100,7 +100,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className={wide ? 'wide' : undefined}
+      className={wide === 'xl' ? 'wide xl' : wide ? 'wide' : undefined}
       aria-labelledby={titleId}
       onClose={onClose}
       // `closedby` is not in React's DOM typings yet; unsupported browsers still close on Esc.

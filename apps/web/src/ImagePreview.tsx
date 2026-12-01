@@ -27,7 +27,7 @@ export function ImagePreview({ node, load, onClose }: { node: NodeDto; load: () 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.id]);
   return (
-    <Modal title={node.name} onClose={onClose} wide>
+    <Modal title={node.name} onClose={onClose} wide="xl">
       {problem ? (
         <p className="form-error" role="alert">{problem}</p>
       ) : !src ? (
