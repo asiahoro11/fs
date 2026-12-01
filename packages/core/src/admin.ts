@@ -5,6 +5,8 @@ import { AppError, notFound } from './errors';
 import { hashPassword } from './security';
 import { insertUser } from './auth';
 import { clearTwoFactor } from './twofactor';
+import { discardUserUploads } from './uploads';
+import { gcBlobs } from './files';
 import { effectiveQuota, usedBytes, type QuotaSource } from './quota';
 import { effectiveMemberCount } from './groups';
 import type { User, UserRow } from './types';
@@ -294,6 +296,54 @@ export async function resetPassword(ctx: Ctx, actor: User, userId: string, passw
     await run(ctx.db, 'DELETE FROM sessions WHERE user_id = ?', u.id); // whoever held the old password is signed out
     await recordAudit(ctx, actor, 'user.reset_password', { id: u.id, email: u.email });
   });
+}
+
+export interface DeleteUserResult {
+  files: number;
+  groups: number;
+  reattributedVersions: number;
+  /** Blob files reclaimed right away (the rest follow the normal grace period of the storage clean-up). */
+  blobsReclaimed: number;
+}
+
+/**
+ * Permanently delete an account and everything it owns: its drive (all files, versions, share links), the groups it created,
+ * its sessions, grants, group memberships and unfinished uploads. Cannot be undone.
+ * What it does NOT take with it: versions this person added to OTHER people's files stay (re-attributed to that drive's owner),
+ * and the audit trail keeps their email. The caller must type the account's email to confirm.
+ */
+export async function deleteUser(ctx: Ctx, actor: User, userId: string, confirmEmail: string): Promise<DeleteUserResult> {
+  requireAdmin(actor);
+  const u = await getUser(ctx, userId);
+  if (u.id === actor.id) throw new AppError(400, 'cannot_modify_self', 'You cannot delete your own account');
+  if (confirmEmail.trim().toLowerCase() !== u.email.toLowerCase()) throw new AppError(400, 'confirm_mismatch', 'Type the exact email address to confirm');
+  if (!!u.is_admin && u.disabled_at === null && (await activeAdmins(ctx)) <= 1) throw new AppError(409, 'last_admin', 'This is the last active administrator');
+  await discardUserUploads(ctx, u.id);
+
+  const result = await inTx(ctx, async (ctx) => {
+    const files = (await one<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM nodes WHERE owner_id = ? AND type = 'file'", u.id))!.n;
+    const groups = (await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM groups WHERE owner_id = ?', u.id))!.n;
+    // Versions they added inside other people's drives: keep the content, attribute it to the drive's owner.
+    const reattributedVersions = (
+      await run(
+        ctx.db,
+        `UPDATE versions SET created_by = (SELECT n.owner_id FROM nodes n WHERE n.id = versions.node_id)
+         WHERE created_by = ? AND node_id IN (SELECT id FROM nodes WHERE owner_id <> ?)`,
+        u.id,
+        u.id,
+      )
+    ).changes as number;
+    await run(ctx.db, 'DELETE FROM share_links WHERE created_by = ?', u.id); // links they made, including on others' files
+    await run(ctx.db, 'DELETE FROM groups WHERE owner_id = ?', u.id); // members, grants and nesting of those groups go with them
+    await run(ctx.db, 'DELETE FROM office_recovery WHERE user_id = ? OR owner_id = ?', u.id, u.id);
+    await run(ctx.db, 'DELETE FROM nodes WHERE owner_id = ? AND parent_id IS NULL', u.id); // their drive: the whole tree cascades
+    await run(ctx.db, 'DELETE FROM nodes WHERE owner_id = ?', u.id);
+    await run(ctx.db, 'DELETE FROM users WHERE id = ?', u.id); // sessions, grants, memberships, identities, recovery codes cascade
+    await recordAudit(ctx, actor, 'user.deleted', { id: u.id, email: u.email }, { files, groups, reattributedVersions });
+    return { files, groups, reattributedVersions };
+  });
+  const blobsReclaimed = await gcBlobs(ctx, { graceMs: 0 });
+  return { ...result, blobsReclaimed };
 }
 
 /** Lost phone and recovery codes: remove the second step so the person can sign in with their password and enrol again. */

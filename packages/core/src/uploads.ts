@@ -148,6 +148,17 @@ export async function terminateUpload(ctx: Ctx, user: User, id: string): Promise
   await rm(pathOf(ctx, id), { force: true });
 }
 
+/** Remove a user's unfinished uploads (rows and staging files), e.g. when the account is deleted. Refuses while one is being finalized. */
+export async function discardUserUploads(ctx: Ctx, userId: string): Promise<number> {
+  const rows = await all<{ id: string; status: string }>(ctx.db, 'SELECT id, status FROM uploads WHERE user_id = ?', userId);
+  if (rows.some((r) => r.status === 'processing' || busy.has(r.id))) throw new AppError(409, 'upload_busy', 'An upload is being processed, try again in a moment');
+  for (const { id } of rows) {
+    await run(ctx.db, 'DELETE FROM uploads WHERE id = ?', id);
+    await rm(pathOf(ctx, id), { force: true });
+  }
+  return rows.length;
+}
+
 async function startFinalize(ctx: Ctx, id: string): Promise<void> {
   if (finalizing.has(id)) return;
   await run(ctx.db, "UPDATE uploads SET status = 'processing', updated_at = ? WHERE id = ? AND status = 'uploading'", Date.now(), id);

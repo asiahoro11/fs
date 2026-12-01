@@ -45,6 +45,7 @@ type Dialog =
   | { kind: 'disable'; user: AdminUser }
   | { kind: 'sessions'; user: AdminUser }
   | { kind: 'reset2fa'; user: AdminUser }
+  | { kind: 'delete'; user: AdminUser }
   | null;
 
 function UsersTab({ me }: { me: User }) {
@@ -185,6 +186,9 @@ function UsersTab({ me }: { me: User }) {
                         {t('adminResetTwoFactor')}
                       </button>
                     )}
+                    <button type="button" className="danger-text" disabled={self} title={self ? t('adminSelfNote') : undefined} onClick={() => setDialog({ kind: 'delete', user: u })}>
+                      {t('adminDelete')}
+                    </button>
                     {u.sources.includes('local') && (
                       <button type="button" onClick={() => setDialog({ kind: 'password', user: u })}>
                         {t('adminResetPassword')}
@@ -222,6 +226,17 @@ function UsersTab({ me }: { me: User }) {
       )}
       {dialog?.kind === 'password' && (
         <PasswordDialog user={dialog.user} onClose={() => setDialog(null)} onSave={(p) => api.adminResetPassword(dialog.user.id, p)} />
+      )}
+      {dialog?.kind === 'delete' && (
+        <DeleteUserDialog
+          user={dialog.user}
+          onClose={() => setDialog(null)}
+          onDelete={async () => {
+            const r = await api.adminDeleteUser(dialog.user.id, dialog.user.email);
+            toast(t('adminDeleted', { files: r.files, groups: r.groups }));
+            await load();
+          }}
+        />
       )}
       {dialog?.kind === 'reset2fa' && (
         <ConfirmDialog
@@ -429,6 +444,50 @@ function CreateDialog({
   );
 }
 
+/** Permanent deletion: the person typing must repeat the account's email, so it cannot happen by a stray click. */
+function DeleteUserDialog({ user, onClose, onDelete }: { user: AdminUser; onClose: () => void; onDelete: () => Promise<void> }) {
+  const { t, err } = useT();
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const matches = typed.trim().toLowerCase() === user.email.toLowerCase();
+  return (
+    <Modal title={t('adminDeleteTitle', { name: user.name })} onClose={onClose}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError('');
+          try {
+            await onDelete();
+            onClose();
+          } catch (ex) {
+            setError(err(ex));
+            setBusy(false);
+          }
+        }}
+      >
+        <p>{t('adminDeleteBody')}</p>
+        <label className="field">
+          <span>{t('adminDeleteConfirmLabel', { email: user.email })}</span>
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} data-autofocus autoFocus />
+        </label>
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+        <div className="actions">
+          <button type="button" onClick={onClose}>
+            {t('cancel')}
+          </button>
+          <button type="submit" className="danger" disabled={busy || !matches}>
+            {t('adminDelete')}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function PasswordDialog({ user, onClose, onSave }: { user: AdminUser; onClose: () => void; onSave: (p: string) => Promise<void> }) {
   const { t, err } = useT();
   const toast = useToast();
@@ -618,6 +677,7 @@ const ACTION_KEYS = {
   'user.enabled': 'auditUserEnabled',
   'user.reset_password': 'auditResetPassword',
   'user.reset_2fa': 'auditReset2fa',
+  'user.deleted': 'auditUserDeleted',
   'user.sessions_revoked': 'auditSessionsRevoked',
   'role.admin_granted': 'auditAdminGranted',
   'role.admin_revoked': 'auditAdminRevoked',

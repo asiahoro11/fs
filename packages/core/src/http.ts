@@ -697,6 +697,11 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     await admin.resetPassword(ctx, adminOnly(c), c.req.param('id'), password);
     return c.body(null, 204);
   });
+  // Permanent: the body must repeat the account's email.
+  app.post('/api/admin/users/:id/delete', async (c) => {
+    const { confirmEmail } = await body(c, z.object({ confirmEmail: z.string().max(254) }));
+    return c.json(await admin.deleteUser(ctx, adminOnly(c), c.req.param('id'), confirmEmail));
+  });
   app.post('/api/admin/users/:id/reset-2fa', async (c) => {
     await admin.resetTwoFactor(ctx, adminOnly(c), c.req.param('id'));
     return c.body(null, 204);

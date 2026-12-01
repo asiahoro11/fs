@@ -238,6 +238,8 @@ export const api = {
   twoFactorSetup: () => request<{ secret: string; uri: string }>('POST', '/api/me/2fa/setup', {}),
   twoFactorEnable: (code: string) => request<{ recoveryCodes: string[] }>('POST', '/api/me/2fa/enable', { code }),
   twoFactorDisable: (password: string, code: string) => request<void>('POST', '/api/me/2fa/disable', { password, code }),
+  adminDeleteUser: (id: string, confirmEmail: string) =>
+    request<{ files: number; groups: number; reattributedVersions: number; blobsReclaimed: number }>('POST', `/api/admin/users/${id}/delete`, { confirmEmail }),
   adminResetTwoFactor: (id: string) => request<void>('POST', `/api/admin/users/${id}/reset-2fa`, {}),
   logout: () => request<void>('POST', '/api/auth/logout'),
   authProviders: () => request<AuthProviders>('GET', '/api/auth/providers', undefined, { auth: false }),

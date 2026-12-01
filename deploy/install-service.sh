@@ -8,6 +8,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 mkdir -p ~/.config/systemd/user
 install -m 644 "$here/fs.service" ~/.config/systemd/user/fs.service
+install -m 644 "$here/fs-backup.service" "$here/fs-backup.timer" ~/.config/systemd/user/
+chmod +x "$here/backup.sh"
 
 if [ ! -f ~/fs.env ]; then
   if [ -f ~/run-fs.sh ]; then
@@ -24,6 +26,7 @@ fi
 
 systemctl --user daemon-reload
 systemctl --user enable fs.service
+systemctl --user enable --now fs-backup.timer   # daily 03:30 (see deploy/backup.sh)
 
 if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; then
   echo
