@@ -12,6 +12,25 @@ export interface Features {
   office?: { edit: string[]; view: string[] };
 }
 
+const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico']);
+const IMAGE_MIME: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon',
+};
+/** Previews are decoded in the browser, so cap the size. SVG is deliberately not here (it stays a text file). */
+export const MAX_IMAGE_PREVIEW_BYTES = 50 * 1024 * 1024;
+
+function extOf(name: string): string {
+  return name.includes('.') ? name.split('.').pop()!.toLowerCase() : name.toLowerCase();
+}
+
+/** The image type to show a file as, or null when it is not a previewable raster image. Decided by extension only. */
+export function imageTypeFor(n: Pick<NodeDto, 'type' | 'name' | 'size'>): string | null {
+  if (n.type !== 'file' || (n.size ?? 0) > MAX_IMAGE_PREVIEW_BYTES) return null;
+  const ext = extOf(n.name);
+  return IMAGE_EXT.has(ext) ? IMAGE_MIME[ext]! : null;
+}
+
 /** Larger files are not loaded into a textarea (the browser would struggle, and it is rarely intended). */
 export const MAX_TEXT_EDIT_BYTES = 1024 * 1024;
 

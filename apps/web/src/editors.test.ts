@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeText, editorFor, MAX_TEXT_EDIT_BYTES } from './editors';
+import { decodeText, editorFor, imageTypeFor, MAX_TEXT_EDIT_BYTES } from './editors';
 
 const f = (name: string, mime: string | null = null, size = 10) => ({ type: 'file' as const, name, mime, size });
 
@@ -43,5 +43,16 @@ describe('decodeText', () => {
   it('rejects invalid UTF-8 and NUL bytes (binary)', () => {
     expect(decodeText(buf([0xff, 0xfe, 0x00]))).toBeNull();
     expect(decodeText(buf([0x61, 0x00, 0x62]))).toBeNull();
+  });
+});
+
+describe('imageTypeFor', () => {
+  it('previews raster images by extension, not svg or oversized files', () => {
+    expect(imageTypeFor(f('a.PNG'))).toBe('image/png');
+    expect(imageTypeFor(f('b.jpeg'))).toBe('image/jpeg');
+    expect(imageTypeFor(f('c.svg'))).toBeNull();
+    expect(imageTypeFor(f('d.txt'))).toBeNull();
+    expect(imageTypeFor(f('e.png', null, 60 * 1024 * 1024))).toBeNull();
+    expect(imageTypeFor({ type: 'folder', name: 'x.png', size: null } as never)).toBeNull();
   });
 });

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, downloadNode, type Crumb, type NodeDto, type User } from './api';
+import { api, downloadNode, fetchNodeBlob, type Crumb, type NodeDto, type User } from './api';
 import { formatDate, formatSize } from './format';
 import { useT } from './i18n';
 import { hrefFor, navigate } from './router';
 import { collectDropped, fromFolderInput } from './dropped';
 import { useUploads, type UploadEntry } from './uploads';
 import { ConfirmDialog, Icon, IconButton, Modal, NameDialog, useToast } from './ui';
-import { editorFor } from './editors';
+import { editorFor, imageTypeFor } from './editors';
+import { ImagePreview } from './ImagePreview';
 import { useFeatures } from './features';
 import { ShareDialog } from './ShareDialog';
 import { VersionsDialog } from './VersionsDialog';
@@ -145,8 +146,9 @@ export function NodeTable({
 }
 
 /** Opens the online editor (read-only for viewers). */
-function EditButton({ n }: { n: NodeDto }) {
+function EditButton({ n, onPreview }: { n: NodeDto; onPreview?: (n: NodeDto) => void }) {
   const { t } = useT();
+  if (imageTypeFor(n) && onPreview) return <IconButton icon="image" label={`${t('preview')}: ${n.name}`} onClick={() => onPreview(n)} />;
   const features = useFeatures();
   if (!editorFor(n, features)) return null;
   const canWrite = n.role === 'editor' || n.role === 'owner';
@@ -199,6 +201,7 @@ type Dialog =
   | { kind: 'rename'; node: NodeDto }
   | { kind: 'trash'; node: NodeDto }
   | { kind: 'versions'; node: NodeDto }
+  | { kind: 'preview'; node: NodeDto }
   | { kind: 'share'; node: NodeDto }
   | { kind: 'purge'; node: NodeDto }
   | null;
@@ -415,13 +418,13 @@ export function FolderView({ user, folderId }: { user: User; folderId: string | 
             setAll: (on) => setSelected(on ? new Set(data.children.filter(selectable).map((n) => n.id)) : new Set()),
           }}
           onOpen={(n) =>
-            n.type === 'folder' ? navigate(`/f/${n.id}`) : setDialog({ kind: 'versions', node: n })
+            n.type === 'folder' ? navigate(`/f/${n.id}`) : setDialog({ kind: imageTypeFor(n) ? 'preview' : 'versions', node: n })
           }
           actions={(n) => (
             <>
               {n.type === 'file' && (
                 <>
-                  <EditButton n={n} />
+                  <EditButton n={n} onPreview={(x) => setDialog({ kind: 'preview', node: x })} />
                   <IconButton icon="download" label={`${t('download')}: ${n.name}`} onClick={() => downloadNode(n.id).catch((e) => toast(err(e), 'error'))} />
                   <IconButton icon="history" label={`${t('versions')}: ${n.name}`} onClick={() => setDialog({ kind: 'versions', node: n })} />
                 </>
@@ -610,6 +613,8 @@ function Dialogs({
           }}
         />
       );
+    case 'preview':
+      return <ImagePreview node={dialog.node} load={() => fetchNodeBlob(dialog.node.id)} onClose={close} />;
     case 'rename':
       return (
         <NameDialog
@@ -691,11 +696,11 @@ export function SharedView() {
         <NodeTable
           items={data.items}
           empty={t('emptyShared')}
-          onOpen={(n) => (n.type === 'folder' ? navigate(`/f/${n.id}`) : setDialog({ kind: 'versions', node: n }))}
+          onOpen={(n) => (n.type === 'folder' ? navigate(`/f/${n.id}`) : setDialog({ kind: imageTypeFor(n) ? 'preview' : 'versions', node: n }))}
           actions={(n) =>
             n.type === 'file' && (
               <>
-                <EditButton n={n} />
+                <EditButton n={n} onPreview={(x) => setDialog({ kind: 'preview', node: x })} />
                 <IconButton icon="download" label={`${t('download')}: ${n.name}`} onClick={() => downloadNode(n.id).catch((e) => toast(err(e), 'error'))} />
                 <IconButton icon="history" label={`${t('versions')}: ${n.name}`} onClick={() => setDialog({ kind: 'versions', node: n })} />
               </>

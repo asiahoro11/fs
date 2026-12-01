@@ -389,6 +389,21 @@ export async function downloadPublic(t: string, node: NodeDto, pw?: string): Pro
   setTimeout(() => URL.revokeObjectURL(href), 30_000);
 }
 
+/** Fetch a file's bytes as a blob (for in-page preview). Public links with a password need the header. */
+export async function fetchBlob(url: string, headers?: Record<string, string>): Promise<Blob> {
+  const res = await fetch(url, { headers });
+  if (!res.ok) throw await toError(res);
+  return res.blob();
+}
+
+export async function fetchNodeBlob(id: string): Promise<Blob> {
+  const { url } = await api.downloadLink(id);
+  return fetchBlob(url);
+}
+
+export const fetchPublicBlob = (t: string, nodeId: string, pw?: string) =>
+  fetchBlob(`/api/s/${enc(t)}/nodes/${nodeId}/content`, pw ? { 'x-share-password': pw } : undefined);
+
 /** Upload with progress (fetch cannot report upload progress). */
 export function uploadFile(
   folderId: string,

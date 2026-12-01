@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, downloadPublic, type NodeDto } from './api';
-import { editorFor, type Features } from './editors';
+import { api, ApiError, downloadPublic, fetchPublicBlob, type NodeDto } from './api';
+import { editorFor, imageTypeFor, type Features } from './editors';
+import { ImagePreview } from './ImagePreview';
 import { OfficeEditor } from './OfficeEditor';
 import { formatDate, formatSize } from './format';
 import { useT } from './i18n';
@@ -15,6 +16,7 @@ export function PublicShare({ token }: { token: string }) {
   const [state, setState] = useState<State>({ s: 'loading' });
   const [features, setFeatures] = useState<Features>({});
   const [viewing, setViewing] = useState<NodeDto | null>(null);
+  const [previewing, setPreviewing] = useState<NodeDto | null>(null);
   useEffect(() => {
     api
       .authProviders()
@@ -69,6 +71,9 @@ export function PublicShare({ token }: { token: string }) {
   };
   const download = (n: NodeDto) => downloadPublic(token, n, pw).catch((e) => toast(err(e), 'error'));
   const canView = (n: NodeDto) => editorFor(n, features) === 'office';
+  const imageDialog = previewing && (
+    <ImagePreview node={previewing} load={() => fetchPublicBlob(token, previewing.id, pw)} onClose={() => setPreviewing(null)} />
+  );
 
   // View an Office document in the browser (read-only; the server signs a view-only configuration).
   if (viewing) {
@@ -117,6 +122,11 @@ export function PublicShare({ token }: { token: string }) {
                 {formatSize(state.root.size)} · {formatDate(state.root.updatedAt)}
               </div>
             </div>
+            {imageTypeFor(state.root) && (
+              <button type="button" onClick={() => setPreviewing(state.root)}>
+                <Icon name="image" /> {t('preview')}
+              </button>
+            )}
             {canView(state.root) && (
               <button type="button" onClick={() => setViewing(state.root)}>
                 <Icon name="code" /> {t('view')}
@@ -153,7 +163,7 @@ export function PublicShare({ token }: { token: string }) {
                     <button
                       type="button"
                       className="name-btn"
-                      onClick={() => (n.type === 'folder' ? drill(n) : download(n))}
+                      onClick={() => (n.type === 'folder' ? drill(n) : imageTypeFor(n) ? setPreviewing(n) : download(n))}
                     >
                       <span className={`node-icon ${n.type}`}>
                         <Icon name={n.type === 'folder' ? 'folder' : 'file'} />
@@ -161,6 +171,7 @@ export function PublicShare({ token }: { token: string }) {
                       <span className="node-name">{n.name}</span>
                     </button>
                     <span className="muted small">{n.type === 'file' ? formatSize(n.size) : ''}</span>
+                    {n.type === 'file' && imageTypeFor(n) && <IconButton icon="image" label={`${t('preview')}: ${n.name}`} onClick={() => setPreviewing(n)} />}
                     {n.type === 'file' && canView(n) && <IconButton icon="code" label={`${t('view')}: ${n.name}`} onClick={() => setViewing(n)} />}
                     {n.type === 'file' && <IconButton icon="download" label={`${t('download')}: ${n.name}`} onClick={() => download(n)} />}
                   </li>
@@ -170,6 +181,7 @@ export function PublicShare({ token }: { token: string }) {
           </>
         )}
       </section>
+      {imageDialog}
       <LangSwitch />
     </main>
   );
