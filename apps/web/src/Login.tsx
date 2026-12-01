@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api, setToken, type AuthProviders, type User } from './api';
+import { api, setToken, type AuthProviders, type SignInStep, type User } from './api';
 import { useT } from './i18n';
+import { BindTotp } from './Security';
 import { LangSwitch } from './ui';
 
 export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; initialError?: string }) {
@@ -16,6 +17,9 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
   // Set after the password step when the account has two-step verification: the code is asked on a second screen.
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState('');
+  // An approved sign-up that still has to bind an authenticator app.
+  const [bind, setBind] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     api
@@ -34,6 +38,16 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
   const showLdap = !!ldap && (kind === 'ldap' || !providers.local);
   const showLocal = providers.local && !showLdap;
   const signUp = showLocal && mode === 'up';
+
+  if (bind) {
+    return (
+      <BindTotp
+        challenge={bind}
+        onDone={onLogin}
+        onCancel={(reason) => (setBind(null), setPassword(''), setError(reason ?? ''))}
+      />
+    );
+  }
 
   if (challenge) {
     return (
@@ -98,8 +112,25 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
           setBusy(true);
           setError('');
           try {
-            if (signUp) await api.register(email, name, password);
-            const r = showLdap ? await api.ldapLogin(email, password) : await api.login(email, password);
+            if (signUp) {
+              const reg = await api.register(email, name, password);
+              if (reg.status === 'pending') {
+                // Waiting for an administrator: nothing to sign in to yet.
+                setNotice(t('signUpPending'));
+                setMode('in');
+                setPassword('');
+                setBusy(false);
+                return;
+              }
+            }
+            setNotice('');
+            const r: SignInStep = showLdap ? await api.ldapLogin(email, password) : await api.login(email, password);
+            if ('setupRequired' in r) {
+              setBind(r.challenge);
+              setPassword('');
+              setBusy(false);
+              return;
+            }
             if ('twoFactor' in r) {
               setChallenge(r.challenge);
               setPassword('');
@@ -157,6 +188,11 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
               {signUp && <small className="muted">{t('passwordHint')}</small>}
             </label>
           </>
+        )}
+        {notice && (
+          <p className="form-notice" role="status">
+            {notice}
+          </p>
         )}
         <p className="form-error" role="alert">
           {error}

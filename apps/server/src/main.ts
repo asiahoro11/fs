@@ -13,6 +13,7 @@ const config = defaultConfig({
   databaseUrl: process.env.FS_DATABASE_URL || undefined,
   maxUploadBytes: Number(process.env.FS_MAX_UPLOAD_BYTES ?? 5 * 1024 ** 3),
   allowRegistration: process.env.FS_ALLOW_REGISTRATION !== 'false',
+  registrationApproval: process.env.FS_REGISTRATION_APPROVAL !== 'false',
   defaultQuotaBytes: Math.round(Number(process.env.FS_DEFAULT_QUOTA_GB ?? 0) * 1024 ** 3),
   localLogin: process.env.FS_LOCAL_LOGIN !== 'false',
   trustProxy: process.env.FS_TRUST_PROXY === 'true',

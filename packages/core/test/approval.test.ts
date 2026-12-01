@@ -1,0 +1,105 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createApp, type Ctx } from '../src';
+import { base32Decode, hotp, stepAt } from '../src/totp';
+import { testContext } from './testdb';
+
+describe('sign-up: register > approve > bind TOTP', () => {
+  let dir: string;
+  let ctx: Ctx;
+  let app: ReturnType<typeof createApp>;
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'fs-approval-'));
+    ctx = await testContext({ dataDir: dir });
+    ctx.config.registrationApproval = true;
+    app = createApp(ctx);
+  });
+  afterEach(async () => {
+    Date.now = realNow;
+    await ctx.db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const realNow = Date.now;
+
+  const post = (path: string, body: unknown = {}, token?: string) =>
+    app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+  const PW = 'password123';
+
+  async function adminToken() {
+    const r = await post('/api/auth/register', { email: 'admin@example.com', name: 'admin', password: PW });
+    expect((await r.json()).status).toBe('active'); // the first account bootstraps the instance
+    return (await (await post('/api/auth/login', { email: 'admin@example.com', password: PW })).json()).token as string;
+  }
+  const users = async (token: string) =>
+    (await (await app.request('/api/admin/users', { headers: { authorization: `Bearer ${token}` } })).json()).users as Array<{ id: string; email: string; status: string }>;
+
+  it('goes through every step, and each step gates the next', async () => {
+    const admin = await adminToken();
+    const reg = await post('/api/auth/register', { email: 'bob@example.com', name: 'bob', password: PW });
+    expect(reg.status).toBe(201);
+    expect((await reg.json()).status).toBe('pending');
+
+    // 1. pending: right password still gets no session
+    const pending = await post('/api/auth/login', { email: 'bob@example.com', password: PW });
+    expect(pending.status).toBe(403);
+    expect((await pending.json()).error.code).toBe('account_pending');
+    const bob = (await users(admin)).find((u) => u.email === 'bob@example.com')!;
+    expect(bob.status).toBe('pending');
+
+    // a normal user cannot approve
+    expect((await post(`/api/admin/users/${bob.id}/approve`, {}, undefined)).status).toBe(401);
+
+    // 2. approved: the password step yields a setup challenge, not a session
+    expect((await post(`/api/admin/users/${bob.id}/approve`, {}, admin)).status).toBe(200);
+    expect((await post(`/api/admin/users/${bob.id}/approve`, {}, admin)).status).toBe(409); // already approved
+    const step = await (await post('/api/auth/login', { email: 'bob@example.com', password: PW })).json();
+    expect(step.setupRequired).toBe(true);
+    expect(step.token).toBeUndefined();
+    expect((await app.request('/api/me', { headers: { authorization: `Bearer ${step.challenge}` } })).status).toBe(401);
+
+    // 3. bind: a wrong code is refused, the right one starts the first session
+    const setup = await (await post('/api/auth/setup-2fa/begin', { challenge: step.challenge })).json();
+    expect(setup.uri).toContain('otpauth://totp/');
+    expect((await post('/api/auth/setup-2fa/complete', { challenge: step.challenge, code: '000000' })).status).toBe(401);
+    const at = Date.now() + 30_000;
+    Date.now = () => at;
+    const done = await post('/api/auth/setup-2fa/complete', { challenge: step.challenge, code: hotp(base32Decode(setup.secret), stepAt(at)) });
+    expect(done.status).toBe(200);
+    const body = await done.json();
+    expect(body.token).toBeTruthy();
+    expect(body.recoveryCodes).toHaveLength(10);
+    expect(body.user.twoFactor).toBe(true);
+    expect((await app.request('/api/me', { headers: { authorization: `Bearer ${body.token}` } })).status).toBe(200);
+    expect((await users(admin)).find((u) => u.email === 'bob@example.com')!.status).toBe('active');
+
+    // from now on it is an ordinary two-step account
+    const next = await (await post('/api/auth/login', { email: 'bob@example.com', password: PW })).json();
+    expect(next.twoFactor).toBe(true);
+  });
+
+  it('reject removes the pending account, so the address can apply again', async () => {
+    const admin = await adminToken();
+    await post('/api/auth/register', { email: 'eve@example.com', name: 'eve', password: PW });
+    const eve = (await users(admin)).find((u) => u.email === 'eve@example.com')!;
+    expect((await post(`/api/admin/users/${eve.id}/reject`, {}, admin)).status).toBe(204);
+    expect((await users(admin)).some((u) => u.email === 'eve@example.com')).toBe(false);
+    expect((await post('/api/auth/register', { email: 'eve@example.com', name: 'eve', password: PW })).status).toBe(201);
+    // only a pending account can be rejected
+    const active = (await users(admin)).find((u) => u.email === 'admin@example.com')!;
+    expect((await post(`/api/admin/users/${active.id}/reject`, {}, admin)).status).toBe(409);
+  });
+
+  it('with approval switched off, sign-up is active at once as before', async () => {
+    ctx.config.registrationApproval = false;
+    await adminToken();
+    const r = await post('/api/auth/register', { email: 'fay@example.com', name: 'fay', password: PW });
+    expect((await r.json()).status).toBe('active');
+    expect((await (await post('/api/auth/login', { email: 'fay@example.com', password: PW })).json()).token).toBeTruthy();
+  });
+});

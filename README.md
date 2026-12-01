@@ -21,6 +21,7 @@ Developing the UI with hot reload: run `npm run dev` (API on :3000) and, in anot
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | |
 | `FS_MAX_UPLOAD_BYTES` | 5 GiB | per file |
 | `FS_ALLOW_REGISTRATION` | `true` | the first account is always allowed and becomes admin |
+| `FS_REGISTRATION_APPROVAL` | `true` | sign-ups wait for an administrator's approval, then must bind an authenticator app (TOTP) at first sign-in. `false` = open sign-up as before |
 | `FS_DEFAULT_QUOTA_GB` | `0` | storage quota per account (0 = unlimited); admins can override per user |
 | `FS_TRUST_PROXY` | `false` | set `true` only behind a reverse proxy that **overwrites** `X-Forwarded-For`; rate limits then key on its last entry |
 | `FS_ONLYOFFICE_URL` / `FS_ONLYOFFICE_JWT_SECRET` | – | turn on Office editing, see docs/ONLYOFFICE.md |

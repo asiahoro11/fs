@@ -11,6 +11,8 @@ export interface Config {
   databaseUrl?: string;
   maxUploadBytes: number;
   allowRegistration: boolean;
+  /** true = a self-registered account waits for an administrator, then must bind an authenticator app before its first session. */
+  registrationApproval: boolean;
   sessionTtlMs: number;
   /** Unfinished resumable uploads are discarded after this much inactivity. */
   uploadTtlMs: number;
@@ -40,6 +42,7 @@ export function defaultConfig(over: Partial<Config> & { dataDir: string }): Conf
     dbPath: join(over.dataDir, 'fs.db'),
     maxUploadBytes: 5 * 1024 ** 3,
     allowRegistration: true,
+    registrationApproval: false,
     sessionTtlMs: 30 * 24 * 3600 * 1000,
     uploadTtlMs: 24 * 3600 * 1000,
     maxOpenUploads: 100,
@@ -55,6 +58,7 @@ export function defaultConfig(over: Partial<Config> & { dataDir: string }): Conf
 
 export type EventMap = {
   'user.registered': { userId: string };
+  'user.approved': { userId: string };
   'file.uploaded': { userId: string; nodeId: string; versionNo: number };
   'file.rolledBack': { userId: string; nodeId: string; fromVersion: number; versionNo: number };
   'node.trashed': { userId: string; nodeId: string };

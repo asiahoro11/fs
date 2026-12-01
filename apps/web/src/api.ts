@@ -12,6 +12,11 @@ export interface User {
   /** Two-step sign-in is on for this account. */
   twoFactor?: boolean;
 }
+export type SignInStep =
+  | { token: string; user: User }
+  | { twoFactor: true; challenge: string }
+  /** Approved sign-up that still has to bind an authenticator app. */
+  | { setupRequired: true; challenge: string };
 /** quota 0 = unlimited */
 export interface Storage {
   used: number;
@@ -78,6 +83,7 @@ export interface AdminUser {
   name: string;
   isAdmin: boolean;
   twoFactor?: boolean;
+  status: 'pending' | 'approved' | 'active';
   disabled: boolean;
   createdAt: number;
   lastLoginAt: number | null;
@@ -95,6 +101,7 @@ export interface AdminOverview {
   users: number;
   admins: number;
   disabled: number;
+  pending: number;
   storedBytes: number;
   blobs: number;
   orphanedBlobs: number;
@@ -228,10 +235,14 @@ const enc = encodeURIComponent;
 
 export const api = {
   register: (email: string, name: string, password: string) =>
-    request<{ user: User }>('POST', '/api/auth/register', { email, name, password }, { auth: false }),
+    request<{ status: 'pending' | 'active' }>('POST', '/api/auth/register', { email, name, password }, { auth: false }),
   /** Password step. For an account with two-step sign-in the answer is a challenge to finish with `twoFactorLogin`. */
   login: (email: string, password: string) =>
-    request<{ token: string; user: User } | { twoFactor: true; challenge: string }>('POST', '/api/auth/login', { email, password }, { auth: false }),
+    request<SignInStep>('POST', '/api/auth/login', { email, password }, { auth: false }),
+  /** Approved sign-up: start binding the authenticator app, then finish with the first code (which also signs in). */
+  setupTwoFactorBegin: (challenge: string) => request<{ secret: string; uri: string }>('POST', '/api/auth/setup-2fa/begin', { challenge }, { auth: false }),
+  setupTwoFactorComplete: (challenge: string, code: string) =>
+    request<{ token: string; user: User; recoveryCodes: string[] }>('POST', '/api/auth/setup-2fa/complete', { challenge, code }, { auth: false }),
   twoFactorLogin: (challenge: string, code: string) =>
     request<{ token: string; user: User }>('POST', '/api/auth/login/2fa', { challenge, code }, { auth: false }),
   twoFactorStatus: () => request<{ enabled: boolean; recoveryCodesLeft: number }>('GET', '/api/me/2fa'),
@@ -336,6 +347,8 @@ export const api = {
     request<{ user: AdminUser }>('POST', '/api/admin/users', u),
   adminUpdateUser: (id: string, changes: { name?: string; isAdmin?: boolean; disabled?: boolean; quotaBytes?: number | null }) =>
     request<{ user: AdminUser }>('PATCH', `/api/admin/users/${id}`, changes),
+  adminApproveUser: (id: string) => request<{ user: AdminUser }>('POST', `/api/admin/users/${id}/approve`),
+  adminRejectUser: (id: string) => request<void>('POST', `/api/admin/users/${id}/reject`),
   adminResetPassword: (id: string, password: string) => request<void>('POST', `/api/admin/users/${id}/reset-password`, { password }),
   adminRevokeSessions: (id: string) => request<{ revoked: number }>('POST', `/api/admin/users/${id}/revoke-sessions`),
   adminAudit: (limit = 200) => request<{ entries: AuditEntry[] }>('GET', `/api/admin/audit?limit=${limit}`),

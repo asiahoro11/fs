@@ -45,6 +45,7 @@ type Dialog =
   | { kind: 'disable'; user: AdminUser }
   | { kind: 'sessions'; user: AdminUser }
   | { kind: 'reset2fa'; user: AdminUser }
+  | { kind: 'reject'; user: AdminUser }
   | { kind: 'delete'; user: AdminUser }
   | null;
 
@@ -83,6 +84,16 @@ function UsersTab({ me }: { me: User }) {
     }
   };
 
+  const approve = async (u: AdminUser) => {
+    try {
+      await api.adminApproveUser(u.id);
+      toast(t('adminApproved', { name: u.name }));
+    } catch (e) {
+      toast(err(e), 'error');
+    }
+    await load();
+  };
+
   if (!users || !overview) return <p className="muted pad">{t('loading')}</p>;
   const defaultQuotaText = overview.defaultQuotaBytes > 0 ? formatSize(overview.defaultQuotaBytes) : t('quotaUnlimited');
 
@@ -99,6 +110,7 @@ function UsersTab({ me }: { me: User }) {
         />
         <span className="muted">
           {t('adminSummary', { users: overview.users, admins: overview.admins, disabled: overview.disabled, stored: formatSize(overview.storedBytes) })}
+          {overview.pending > 0 && <strong> · {t('adminPendingCount', { n: overview.pending })}</strong>}
         </span>
         <button type="button" className="primary" onClick={() => setDialog({ kind: 'create' })}>
           <Icon name="plus" /> {t('adminAddUser')}
@@ -134,6 +146,8 @@ function UsersTab({ me }: { me: User }) {
                     </div>
                     <div className="badges">
                       {u.disabled && <span className="badge danger">{t('adminDisabled')}</span>}
+                      {u.status === 'pending' && <span className="badge danger">{t('adminPending')}</span>}
+                      {u.status === 'approved' && <span className="badge soft">{t('adminAwaitingTotp')}</span>}
                       {self && <span className="badge soft">{t('adminYou')}</span>}
                       {u.twoFactor && <span className="badge soft">{t('adminTwoFactor')}</span>}
                       {u.sources.map((s) => (
@@ -166,6 +180,16 @@ function UsersTab({ me }: { me: User }) {
                   </td>
                   <td className="col-mod">{u.lastLoginAt ? formatDate(u.lastLoginAt) : '—'}</td>
                   <td className="row-actions always">
+                    {u.status === 'pending' && (
+                      <>
+                        <button type="button" className="primary" onClick={() => void approve(u)}>
+                          {t('adminApprove')}
+                        </button>
+                        <button type="button" className="danger-text" onClick={() => setDialog({ kind: 'reject', user: u })}>
+                          {t('adminReject')}
+                        </button>
+                      </>
+                    )}
                     <button type="button" onClick={() => setDialog({ kind: 'quota', user: u })}>
                       {t('adminSetQuota')}
                     </button>
@@ -234,6 +258,19 @@ function UsersTab({ me }: { me: User }) {
           onDelete={async () => {
             const r = await api.adminDeleteUser(dialog.user.id, dialog.user.email);
             toast(t('adminDeleted', { files: r.files, groups: r.groups }));
+            await load();
+          }}
+        />
+      )}
+      {dialog?.kind === 'reject' && (
+        <ConfirmDialog
+          title={t('adminRejectTitle', { name: dialog.user.name })}
+          message={t('adminRejectBody', { email: dialog.user.email })}
+          confirmLabel={t('adminReject')}
+          danger
+          onClose={() => setDialog(null)}
+          onConfirm={async () => {
+            await api.adminRejectUser(dialog.user.id);
             await load();
           }}
         />
@@ -673,6 +710,8 @@ function TierDialog({ group, onClose, onSave }: { group: AdminGroup; onClose: ()
 const ACTION_KEYS = {
   'user.create': 'auditUserCreate',
   'user.update': 'auditUserUpdate',
+  'user.approved': 'auditUserApproved',
+  'user.rejected': 'auditUserRejected',
   'user.disabled': 'auditUserDisabled',
   'user.enabled': 'auditUserEnabled',
   'user.reset_password': 'auditResetPassword',

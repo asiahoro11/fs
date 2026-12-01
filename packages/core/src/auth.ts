@@ -64,10 +64,14 @@ export async function insertUser(
   );
 }
 
+/**
+ * Self sign-up. With approval on, the account is created `pending`: no session until an administrator approves it, and then
+ * not until it has bound an authenticator app. The very first account (the instance's admin) is always active at once.
+ */
 export async function register(
   ctx: Ctx,
   input: { email: string; name: string; password: string },
-): Promise<User> {
+): Promise<{ status: 'pending' | 'active' }> {
   const email = input.email.trim().toLowerCase();
   if (!EMAIL_RE.test(email) || email.length > 254) throw new AppError(400, 'invalid_email');
   if (input.password.length < 8) throw new AppError(400, 'weak_password', 'Password too short');
@@ -80,23 +84,31 @@ export async function register(
   const passwordHash = await hashPassword(input.password);
   const id = randomUUID();
   const now = Date.now();
+  let status: 'pending' | 'active' = 'active';
   try {
     await inTx(ctx, async (ctx) => {
       const first = (await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users'))!.n === 0;
+      status = ctx.config.registrationApproval && !first ? 'pending' : 'active';
       await insertUser(ctx, { id, email, name: input.name.trim(), passwordHash, isAdmin: first, now });
+      if (status === 'pending') await run(ctx.db, "UPDATE users SET status = 'pending' WHERE id = ?", id);
     });
   } catch (err) {
     if (isUniqueViolation(err)) throw new AppError(409, 'email_taken', 'Email already registered');
     throw err;
   }
   ctx.events.emit('user.registered', { userId: id });
-  return toUser(ctx, (await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id))!);
+  return { status };
 }
 
-export type LoginResult = { token: string; user: User } | { twoFactor: true; challenge: string };
+export type LoginResult =
+  | { token: string; user: User }
+  | { twoFactor: true; challenge: string }
+  /** Approved but no authenticator bound yet: finish at `completeTwoFactorSetup` with this challenge. */
+  | { setupRequired: true; challenge: string };
 
 /** Start a session for a user whose identity (and second step, if any) has been proven. */
 export async function issueSession(ctx: Ctx, row: UserRow): Promise<{ token: string; user: User }> {
+  if (row.status !== 'active') throw new AppError(403, 'account_pending', 'This account is not active yet');
   const token = randomToken();
   const now = Date.now();
   await run(
@@ -126,7 +138,9 @@ export async function login(ctx: Ctx, emailRaw: string, password: string): Promi
   }
   // Only after the password is proven, so this does not reveal which addresses have accounts.
   if (row.disabled_at !== null) throw new AppError(403, 'account_disabled', 'This account has been disabled');
+  if (row.status === 'pending') throw new AppError(403, 'account_pending', 'This account is waiting for approval');
   failures.delete(email);
+  if (row.status === 'approved') return { setupRequired: true, challenge: createChallenge(row.id) };
   if (row.totp_enabled) return { twoFactor: true, challenge: createChallenge(row.id) };
   return issueSession(ctx, row);
 }
@@ -144,13 +158,13 @@ export async function authenticate(ctx: Ctx, token: string): Promise<User | null
   }
   const row = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', s.user_id);
   // A disabled account stops working at once, even with a session issued earlier.
-  return row && row.disabled_at === null ? toUser(ctx, row) : null;
+  return row && row.disabled_at === null && row.status === 'active' ? toUser(ctx, row) : null;
 }
 
 /** A user by id, or null if they do not exist or are disabled. For token-authenticated integrations. */
 export async function userById(ctx: Ctx, id: string): Promise<User | null> {
   const row = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', id);
-  return row && row.disabled_at === null ? toUser(ctx, row) : null;
+  return row && row.disabled_at === null && row.status === 'active' ? toUser(ctx, row) : null;
 }
 
 export async function logout(ctx: Ctx, token: string): Promise<void> {

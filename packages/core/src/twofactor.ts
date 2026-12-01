@@ -89,27 +89,78 @@ async function getRow(ctx: Ctx, user: User): Promise<UserRow> {
 
 /** Create (or replace a half-finished) secret. It is not in force until `enableTwoFactor` sees a valid code. */
 export async function beginTwoFactorSetup(ctx: Ctx, user: User): Promise<{ secret: string; uri: string }> {
-  const row = await getRow(ctx, user);
+  return beginSetupForRow(ctx, await getRow(ctx, user));
+}
+
+async function beginSetupForRow(ctx: Ctx, row: UserRow): Promise<{ secret: string; uri: string }> {
   if (row.totp_enabled) throw new AppError(409, 'two_factor_enabled', 'Two-step sign-in is already on');
   const secret = newSecret();
-  await run(ctx.db, 'UPDATE users SET totp_secret = ?, totp_last_step = NULL WHERE id = ?', encryptSecret(ctx, secret), user.id);
+  await run(ctx.db, 'UPDATE users SET totp_secret = ?, totp_last_step = NULL WHERE id = ?', encryptSecret(ctx, secret), row.id);
   return { secret, uri: otpauthUri(row.email, secret, ISSUER) };
 }
 
 /** Confirm with a code from the app, switch it on, and return the recovery codes (shown once; only hashes are stored). */
 export async function enableTwoFactor(ctx: Ctx, user: User, code: string): Promise<string[]> {
-  const row = await getRow(ctx, user);
+  return enableForRow(ctx, await getRow(ctx, user), code);
+}
+
+async function enableForRow(ctx: Ctx, row: UserRow, code: string): Promise<string[]> {
   if (row.totp_enabled) throw new AppError(409, 'two_factor_enabled', 'Two-step sign-in is already on');
   if (!row.totp_secret) throw new AppError(400, 'two_factor_not_started', 'Start the setup first');
   const step = verifyTotp(decryptSecret(ctx, row.totp_secret), code);
   if (step === null) throw new AppError(401, 'invalid_code', 'Wrong code');
   const codes = Array.from({ length: RECOVERY_CODES }, newRecoveryCode);
   await inTx(ctx, async (ctx) => {
-    await run(ctx.db, 'DELETE FROM recovery_codes WHERE user_id = ?', user.id);
-    for (const c of codes) await run(ctx.db, 'INSERT INTO recovery_codes(user_id, code_hash) VALUES (?,?)', user.id, sha256(normalizeRecovery(c)));
-    await run(ctx.db, 'UPDATE users SET totp_enabled = 1, totp_last_step = ? WHERE id = ?', step, user.id);
+    await run(ctx.db, 'DELETE FROM recovery_codes WHERE user_id = ?', row.id);
+    for (const c of codes) await run(ctx.db, 'INSERT INTO recovery_codes(user_id, code_hash) VALUES (?,?)', row.id, sha256(normalizeRecovery(c)));
+    // Binding the app is what completes an approved sign-up.
+    await run(ctx.db, "UPDATE users SET totp_enabled = 1, totp_last_step = ?, status = CASE WHEN status = 'approved' THEN 'active' ELSE status END WHERE id = ?", step, row.id);
   });
   return codes;
+}
+
+// ---------------------------------------------------------------- enrolment for an approved sign-up (no session yet)
+/** The account behind a challenge from the password step, only while it is approved and still has to bind an app. */
+function setupRow(ctx: Ctx, challenge: string): Promise<{ key: string; c: { userId: string; expires: number; attempts: number }; row: UserRow }> {
+  return (async () => {
+    const key = sha256(challenge);
+    const c = challenges.get(key);
+    const row = c && c.expires > Date.now() ? await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', c.userId) : undefined;
+    if (!c || !row || row.status !== 'approved' || row.disabled_at !== null) {
+      challenges.delete(key);
+      throw new AppError(401, 'challenge_expired', 'Sign in again');
+    }
+    return { key, c, row };
+  })();
+}
+
+/** Start (or restart) binding the authenticator app for an approved account. */
+export async function beginTwoFactorSetupByChallenge(ctx: Ctx, challenge: string): Promise<{ secret: string; uri: string }> {
+  return beginSetupForRow(ctx, (await setupRow(ctx, challenge)).row);
+}
+
+/** Confirm the first code: the account becomes active, recovery codes are returned (once) and the first session starts. */
+export async function completeTwoFactorSetup(
+  ctx: Ctx,
+  challenge: string,
+  code: string,
+): Promise<{ token: string; user: User; recoveryCodes: string[] }> {
+  const { key, c, row } = await setupRow(ctx, challenge);
+  checkLoginRate(row.email);
+  if (++c.attempts > MAX_ATTEMPTS) {
+    challenges.delete(key);
+    throw new AppError(429, 'too_many_attempts', 'Too many failed attempts, sign in again');
+  }
+  let recoveryCodes: string[];
+  try {
+    recoveryCodes = await enableForRow(ctx, row, code);
+  } catch (e) {
+    if (e instanceof AppError && e.status === 401) recordFailure(row.email);
+    throw e;
+  }
+  challenges.delete(key);
+  const fresh = (await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE id = ?', row.id))!;
+  return { ...(await issueSession(ctx, fresh)), recoveryCodes };
 }
 
 /** Turning it off needs the current password AND a valid code (app or recovery), so a stolen session cannot remove it. */

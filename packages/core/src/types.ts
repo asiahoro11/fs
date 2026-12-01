@@ -11,6 +11,7 @@ export interface UserRow {
   totp_enabled: number;
   /** Last accepted 30 s time step, so a code cannot be replayed. */
   totp_last_step: number | null;
+  status: 'pending' | 'approved' | 'active';
 }
 
 export interface NodeRow {

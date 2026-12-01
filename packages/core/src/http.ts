@@ -6,7 +6,7 @@ import { requireRole } from './acl';
 import * as admin from './admin';
 import { hostStatus } from './hoststatus';
 import { authenticate, login, logout, register } from './auth';
-import { beginTwoFactorSetup, completeTwoFactorLogin, disableTwoFactor, enableTwoFactor, recoveryCodesLeft } from './twofactor';
+import { beginTwoFactorSetup, beginTwoFactorSetupByChallenge, completeTwoFactorLogin, completeTwoFactorSetup, disableTwoFactor, enableTwoFactor, recoveryCodesLeft } from './twofactor';
 import type { Ctx } from './context';
 import { AppError } from './errors';
 import * as files from './files';
@@ -283,8 +283,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       }),
     );
     ctx.limits.registerIp.consume(clientIp(ctx, c));
-    const user = await register(ctx, input);
-    return c.json({ user }, 201);
+    return c.json(await register(ctx, input), 201);
   });
 
   app.post('/api/auth/login', async (c) => {
@@ -307,6 +306,27 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     ctx.limits.loginFailIp.assert(ip);
     try {
       return c.json(await completeTwoFactorLogin(ctx, challenge, code));
+    } catch (e) {
+      if (e instanceof AppError && e.status === 401) ctx.limits.loginFailIp.record(ip);
+      throw e;
+    }
+  });
+
+  // Approved sign-ups bind their authenticator app here, before they have a session. The challenge comes from the password step.
+  app.post('/api/auth/setup-2fa/begin', async (c) => {
+    requireLocal();
+    const { challenge } = await body(c, z.object({ challenge: z.string().max(200) }));
+    const ip = clientIp(ctx, c);
+    ctx.limits.loginFailIp.assert(ip);
+    return c.json(await beginTwoFactorSetupByChallenge(ctx, challenge));
+  });
+  app.post('/api/auth/setup-2fa/complete', async (c) => {
+    requireLocal();
+    const { challenge, code } = await body(c, z.object({ challenge: z.string().max(200), code: z.string().max(64) }));
+    const ip = clientIp(ctx, c);
+    ctx.limits.loginFailIp.assert(ip);
+    try {
+      return c.json(await completeTwoFactorSetup(ctx, challenge, code));
     } catch (e) {
       if (e instanceof AppError && e.status === 401) ctx.limits.loginFailIp.record(ip);
       throw e;
@@ -701,6 +721,11 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   app.post('/api/admin/users/:id/delete', async (c) => {
     const { confirmEmail } = await body(c, z.object({ confirmEmail: z.string().max(254) }));
     return c.json(await admin.deleteUser(ctx, adminOnly(c), c.req.param('id'), confirmEmail));
+  });
+  app.post('/api/admin/users/:id/approve', async (c) => c.json({ user: await admin.approveUser(ctx, adminOnly(c), c.req.param('id')) }));
+  app.post('/api/admin/users/:id/reject', async (c) => {
+    await admin.rejectUser(ctx, adminOnly(c), c.req.param('id'));
+    return c.body(null, 204);
   });
   app.post('/api/admin/users/:id/reset-2fa', async (c) => {
     await admin.resetTwoFactor(ctx, adminOnly(c), c.req.param('id'));

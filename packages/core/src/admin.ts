@@ -81,6 +81,8 @@ export interface AdminUserDto {
   /** Two-step sign-in is on. */
   twoFactor: boolean;
   disabled: boolean;
+  /** pending = waiting for approval; approved = approved, has not bound an authenticator yet; active = normal. */
+  status: 'pending' | 'approved' | 'active';
   createdAt: number;
   lastLoginAt: number | null;
   /** 'local' for password accounts, otherwise the provider ids the account is linked to (ldap, oidc). */
@@ -128,6 +130,7 @@ export async function listUsers(ctx: Ctx, actor: User): Promise<AdminUserDto[]> 
     isAdmin: !!u.is_admin,
     twoFactor: !!u.totp_enabled,
     disabled: u.disabled_at !== null,
+    status: u.status,
     createdAt: u.created_at,
     lastLoginAt: lastLogin.get(u.id) ?? null,
     sources: sources.get(u.id) ?? ['local'],
@@ -355,6 +358,31 @@ export async function resetTwoFactor(ctx: Ctx, actor: User, userId: string): Pro
   await recordAudit(ctx, actor, 'user.reset_2fa', { id: u.id, email: u.email });
 }
 
+/** Approve a sign-up. The person can then sign in with their password, and must bind an authenticator app before getting in. */
+export async function approveUser(ctx: Ctx, actor: User, userId: string): Promise<AdminUserDto> {
+  requireAdmin(actor);
+  const u = await getUser(ctx, userId);
+  if (u.status !== 'pending') throw new AppError(409, 'not_pending', 'This account is not waiting for approval');
+  await inTx(ctx, async (ctx) => {
+    await run(ctx.db, "UPDATE users SET status = 'approved' WHERE id = ? AND status = 'pending'", u.id);
+    await recordAudit(ctx, actor, 'user.approved', { id: u.id, email: u.email });
+  });
+  ctx.events.emit('user.approved', { userId: u.id });
+  return (await listUsers(ctx, actor)).find((x) => x.id === userId)!;
+}
+
+/** Turn a sign-up down. The account (it has only an empty drive) is removed, so the person may apply again. */
+export async function rejectUser(ctx: Ctx, actor: User, userId: string): Promise<void> {
+  requireAdmin(actor);
+  const u = await getUser(ctx, userId);
+  if (u.status !== 'pending') throw new AppError(409, 'not_pending', 'This account is not waiting for approval');
+  await inTx(ctx, async (ctx) => {
+    await run(ctx.db, 'DELETE FROM nodes WHERE owner_id = ?', u.id);
+    await run(ctx.db, "DELETE FROM users WHERE id = ? AND status = 'pending'", u.id);
+    await recordAudit(ctx, actor, 'user.rejected', { id: u.id, email: u.email });
+  });
+}
+
 export async function revokeSessions(ctx: Ctx, actor: User, userId: string): Promise<number> {
   requireAdmin(actor);
   const u = await getUser(ctx, userId);
@@ -374,6 +402,7 @@ export async function overview(ctx: Ctx, actor: User) {
     users: await q('SELECT COUNT(*) AS n FROM users'),
     admins: await q('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1 AND disabled_at IS NULL'),
     disabled: await q('SELECT COUNT(*) AS n FROM users WHERE disabled_at IS NOT NULL'),
+    pending: await q("SELECT COUNT(*) AS n FROM users WHERE status = 'pending'"),
     storedBytes: await q('SELECT COALESCE(SUM(size),0) AS n FROM blobs'),
     blobs: await q('SELECT COUNT(*) AS n FROM blobs'),
     orphanedBlobs: await q('SELECT COUNT(*) AS n FROM blobs WHERE orphaned_at IS NOT NULL'),

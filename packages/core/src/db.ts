@@ -488,6 +488,9 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, code_hash)
   );
   `,
+  /* 11: sign-up approval. pending = waiting for an administrator; approved = may sign in but must bind TOTP first; active = normal */ `
+  ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+  `,
 ];
 
 
