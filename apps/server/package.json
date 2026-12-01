@@ -16,7 +16,8 @@
     "@fs/onlyoffice": "*",
     "@fs/storage-s3": "*",
     "@hono/node-server": "^1.19.0",
-    "nodemailer": "^10.6.2"
+    "nodemailer": "^10.6.2",
+    "tsx": "^4.20.0"
   },
   "devDependencies": {
     "@types/nodemailer": "^8.0.2"

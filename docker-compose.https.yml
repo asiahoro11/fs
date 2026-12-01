@@ -1,0 +1,25 @@
+# Caddy in front of fs (and Document Server, if enabled) with automatic Let's Encrypt certificates.
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml         (setup.sh --domain ... does this and writes docker/Caddyfile)
+# Needs: DNS names pointing at this machine, and ports 80 and 443 reachable from the internet.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - fs
+  fs:
+    environment:
+      # Caddy overwrites X-Forwarded-For with the real client address, so rate limits can key on it.
+      FS_TRUST_PROXY: "true"
+
+volumes:
+  caddy-data:
+  caddy-config:

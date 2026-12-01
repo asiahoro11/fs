@@ -1,0 +1,33 @@
+# fs (core) with Docker Compose. Start here:
+#
+#   ./docker/setup.sh            # writes .env with fresh random secrets (see --help for PostgreSQL / OnlyOffice / HTTPS)
+#   docker compose up -d --build
+#   open http://localhost:3000   # the FIRST account you register becomes the administrator
+#
+# Extra pieces are separate files, switched on through COMPOSE_FILE in .env (setup.sh does that):
+#   docker-compose.postgres.yml   PostgreSQL instead of SQLite
+#   docker-compose.office.yml     OnlyOffice Document Server (edit Word / Excel / PowerPoint in the browser)
+#   docker-compose.https.yml      Caddy in front, with automatic HTTPS certificates
+# Everything in .env is also passed to fs, so any FS_* setting from the README works there (SSO, S3, SMTP...).
+name: fs
+
+services:
+  fs:
+    # Build from this checkout, or use a published image: FS_IMAGE=ghcr.io/<owner>/fs-core:<version> in .env
+    image: ${FS_IMAGE:-fs-core:local}
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      FS_PUBLIC_URL: ${FS_PUBLIC_URL:-http://localhost:3000}
+    ports:
+      # Loopback only by default. Put the HTTPS overlay or your own reverse proxy in front, or set FS_BIND=0.0.0.0 for a trusted LAN.
+      - "${FS_BIND:-127.0.0.1}:${FS_PORT:-3000}:3000"
+    volumes:
+      - fs-data:/data
+
+volumes:
+  fs-data:
