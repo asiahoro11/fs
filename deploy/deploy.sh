@@ -18,7 +18,8 @@ HOST_ONLY="${TARGET#*@}"
 if [ "$FORCE" = 0 ] && [ -n "$(git status --porcelain)" ]; then
   echo "Uncommitted changes; commit first (or pass --force):" >&2; git status --short >&2; exit 1
 fi
-REV="$(git rev-parse --short HEAD)$([ -n "$(git status --porcelain)" ] && echo -dirty)"
+REV="$(git rev-parse --short HEAD)"
+if [ -n "$(git status --porcelain)" ]; then REV="$REV-dirty"; fi
 
 echo "==> checks ($REV)"
 npm run typecheck >/dev/null
