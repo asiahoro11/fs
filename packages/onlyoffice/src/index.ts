@@ -359,5 +359,11 @@ export function conflictName(name: string): string {
 /** Build the plugin from environment variables, or return undefined when OnlyOffice is not configured. */
 export function officePluginFromEnv(env: Record<string, string | undefined>): Plugin | undefined {
   const cfg = officeConfigFromEnv(env);
+  if (cfg?.weakSecret) {
+    console.warn(
+      '[onlyoffice] WARNING: the JWT secret is shorter than 32 characters (allowed by FS_ONLYOFFICE_ALLOW_SHORT_SECRET). ' +
+        'Anyone who has seen a signed editor configuration could guess it offline and forge saves. Use this only for a lab, and replace it with `openssl rand -hex 32` on both sides as soon as you can.',
+    );
+  }
   return cfg ? officePlugin(cfg) : undefined;
 }

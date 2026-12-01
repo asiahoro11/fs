@@ -4,10 +4,10 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RateLimiter, createApp, type Ctx, run } from '@fs/core';
 import { existsSync } from 'node:fs';
-import { officeConfigFromEnv, officePlugin, signJwt, verifyJwt, type OfficeConfig } from '../src';
+import { officeConfigFromEnv, officePlugin, officePluginFromEnv, signJwt, verifyJwt, type OfficeConfig } from '../src';
 import { recoveryFile, sweep } from '../src/recovery';
 
 const SECRET = 's'.repeat(40);
@@ -61,6 +61,7 @@ beforeEach(async () => {
     jwtSecret: SECRET,
     jwtHeader: 'Authorization',
     maxBytes: 1024 * 1024,
+    weakSecret: false,
     recoveryDays: 30,
     recoveryMaxBytes: 10 * 1024 * 1024,
   };
@@ -124,12 +125,33 @@ describe('configuration', () => {
     expect(officeConfigFromEnv({})).toBeUndefined();
     expect(officeConfigFromEnv(env)).toMatchObject({ url: 'https://office.example.com', internalUrl: 'https://office.example.com', fsUrl: 'https://files.example.com', jwtHeader: 'Authorization' });
     expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_JWT_SECRET: '' })).toThrow(/JWT_SECRET/);
-    expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_JWT_SECRET: 'short' })).toThrow(/32 characters/);
+    expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_JWT_SECRET: 'short' })).toThrow(/too short/);
+    expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_JWT_SECRET: 'x'.repeat(31) })).toThrow(/32 characters/);
+    expect(officeConfigFromEnv(env)!.weakSecret).toBe(false);
     expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_URL: 'http://office.example.com' })).toThrow(/plain http/);
     expect(officeConfigFromEnv({ ...env, FS_ONLYOFFICE_URL: 'http://localhost:8080', FS_ONLYOFFICE_ALLOW_INSECURE_HTTP: 'true' })).toBeTruthy();
     expect(() => officeConfigFromEnv({ ...env, FS_PUBLIC_URL: '' })).toThrow(/FS_PUBLIC_URL/);
     expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_MAX_MB: '0' })).toThrow(/MAX_MB/);
   });
+  it('a short secret is refused unless explicitly allowed, never below 8 characters, and the allowance is loudly reported', () => {
+    const fourteen = { ...env, FS_ONLYOFFICE_JWT_SECRET: 'abcdefgh123456' };
+    expect(() => officeConfigFromEnv(fourteen)).toThrow(/ALLOW_SHORT_SECRET/);
+    expect(officeConfigFromEnv({ ...fourteen, FS_ONLYOFFICE_ALLOW_SHORT_SECRET: 'true' })!.weakSecret).toBe(true);
+    expect(() => officeConfigFromEnv({ ...fourteen, FS_ONLYOFFICE_ALLOW_SHORT_SECRET: 'yes' })).toThrow(/ALLOW_SHORT_SECRET/); // only the literal "true"
+    expect(() => officeConfigFromEnv({ ...env, FS_ONLYOFFICE_JWT_SECRET: 'abc1234', FS_ONLYOFFICE_ALLOW_SHORT_SECRET: 'true' })).toThrow(/far too short/);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      officePluginFromEnv({ ...fourteen, FS_ONLYOFFICE_ALLOW_SHORT_SECRET: 'true' });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toMatch(/WARNING.*shorter than 32/);
+      expect(String(warn.mock.calls[0]![0])).not.toContain('abcdefgh123456'); // never echoes the secret
+      officePluginFromEnv(env); // a long secret: silent
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('JWT helper: HS256 only, constant-time, honours exp, rejects tampering and alg none', () => {
     const t = signJwt({ a: 1 }, SECRET);
     expect(verifyJwt(t, SECRET)).toEqual({ a: 1 });

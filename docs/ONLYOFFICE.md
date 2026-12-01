@@ -24,6 +24,7 @@ Text, Markdown, CSV and source code keep using the built-in text editor.
 |---|---|---|
 | `FS_ONLYOFFICE_URL` | yes | Document Server's URL **as the browser reaches it**, e.g. `https://office.example.com`. Setting it turns the integration on. |
 | `FS_ONLYOFFICE_JWT_SECRET` (or `_FILE`) | yes | The shared secret, ≥ 32 characters. Never reuse another secret. |
+| `FS_ONLYOFFICE_ALLOW_SHORT_SECRET` | no | `true` accepts a secret of 8–31 characters, for an **existing** Document Server whose secret you cannot change. Weaker: see the note below. |
 | `FS_PUBLIC_URL` | yes | `fs`'s URL **as Document Server reaches it** (it downloads files and posts saves here), e.g. `https://files.example.com`. |
 | `FS_ONLYOFFICE_FS_URL` | no | Overrides the above when Document Server must use a different address (e.g. `http://host.docker.internal:3000`). |
 | `FS_ONLYOFFICE_INTERNAL_URL` | no | How **`fs` reaches Document Server** to fetch saved files, when that differs from the public URL (e.g. `http://documentserver`). Defaults to `FS_ONLYOFFICE_URL`. |
@@ -39,6 +40,12 @@ nothing changes (the edit button just isn't offered for Office files).
 On Document Server set `JWT_ENABLED=true`, the same `JWT_SECRET`, `JWT_HEADER=Authorization` and
 `JWT_IN_BODY=true` (the compose example does). **Without JWT anyone who can reach Document Server could make it
 open or save arbitrary URLs.**
+
+> **A short secret is a real weakness.** Every browser that opens a file receives a configuration signed with the shared secret,
+> so anyone who can open a file can try to guess the secret offline. With 32+ random characters (`openssl rand -hex 32`) that is
+> infeasible; a human-chosen 14-character one is not. If you must accept one (`FS_ONLYOFFICE_ALLOW_SHORT_SECRET=true`), `fs`
+> prints a warning at every start-up; treat it as a lab setup, keep Document Server and `fs` off the internet, and replace the
+> secret on both sides as soon as you can. A secret that has been pasted into a chat, ticket or log is no longer a secret.
 
 ## How it works
 
