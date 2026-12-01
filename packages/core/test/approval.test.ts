@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createApp, notifyOnApproval, type Ctx, type MailMessage } from '../src';
+import { createApp, notifyAdminsOfSignup, notifyOnApproval, type Ctx, type MailMessage } from '../src';
 import { base32Decode, hotp, stepAt } from '../src/totp';
 import { testContext } from './testdb';
 
@@ -130,4 +130,31 @@ describe('sign-up: register > approve > bind TOTP', () => {
     await settle();
     expect((await users(admin)).find((u) => u.email === 'hal@example.com')!.status).toBe('approved');
   });
+
+  it('tells administrators about new requests, coalescing bursts into one summary (no flooding)', async () => {
+    const sent: MailMessage[] = [];
+    notifyAdminsOfSignup(ctx, async (m) => void sent.push(m), { publicUrl: 'https://fs.example.com', windowMs: 2000 }); // long enough that a slow, busy machine still finishes the burst inside it
+    const admin = await adminToken();
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // admin-created and first accounts are not "waiting": nothing is sent
+    await post('/api/admin/users', { email: 'made@example.com', name: 'made', password: PW }, admin);
+    await wait(40);
+    expect(sent).toHaveLength(0);
+
+    await post('/api/auth/register', { email: 'one@example.com', name: 'One', password: PW });
+    await wait(40);
+    expect(sent).toHaveLength(1); // the first goes out at once, to the administrator only
+    expect(sent[0]!.to).toBe('admin@example.com');
+    expect(sent[0]!.text).toContain('one@example.com');
+    expect(sent[0]!.text).toContain('https://fs.example.com/admin');
+
+    // a burst inside the window: held, then one summary
+    for (const n of ['two', 'three', 'four']) await post('/api/auth/register', { email: `${n}@example.com`, name: n === 'two' ? 'Two\nInjected: line' : n, password: PW });
+    expect(sent).toHaveLength(1); // still held
+    for (let i = 0; i < 100 && sent.length < 2; i++) await wait(100); // the summary comes when the window ends
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.subject).toContain('3');
+    for (const n of ['two', 'three', 'four']) expect(sent[1]!.text).toContain(`${n}@example.com`);
+    expect(sent[1]!.text).not.toMatch(/^Injected: line/m); // a name cannot start a line of its own
+  }, 20_000);
 });

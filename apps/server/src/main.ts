@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { createApp, createContext, defaultConfig, disabledRateLimits, files, notifyOnApproval, uploads } from '@fs/core';
+import { createApp, createContext, defaultConfig, disabledRateLimits, files, notifyAdminsOfSignup, notifyOnApproval, uploads } from '@fs/core';
 import { smtpSenderFromEnv } from './mail';
 import { ssoPluginFromEnv } from '@fs/auth-sso';
 import { officePluginFromEnv } from '@fs/onlyoffice';
@@ -65,6 +65,7 @@ try {
 if (sendMail) {
   ctx.mail = sendMail;
   notifyOnApproval(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
+  notifyAdminsOfSignup(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
   console.log('mail notifications on');
 }
 const app = createApp(ctx, [sso, office].filter((p): p is NonNullable<typeof p> => !!p));
