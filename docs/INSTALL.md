@@ -104,23 +104,26 @@ curl http://127.0.0.1:3000/healthz  # 回傳 {"ok":true}
 
 ### 5.1 審核通過後寄信通知（選用）
 
-在 `~/fs.env` 加入（以 Zoho 為例；`smtp.zoho.com` 要與你帳號的資料中心一致）：
-
-```
-FS_SMTP_HOST=smtp.zoho.com
-FS_SMTP_PORT=465
-FS_SMTP_USER=asiahoro@yts.idv.tw
-FS_SMTP_PASSWORD_FILE=/home/ubuntu/.fs-smtp-password
-FS_MAIL_FROM=fs <admin@yts.idv.tw>
-FS_PUBLIC_URL=https://你的網址
-```
-
-密碼檔請自己在伺服器上建立並設為只有自己可讀：
+所有寄信設定（含密碼）放在**一個只有你自己能讀的隱藏檔** `~/.fs-smtp`，不要放進 `fs.env`（以 Zoho 為例；`smtp.zoho.com` 要與你帳號的資料中心一致）：
 
 ```bash
-umask 177; printf '%s\n' '<應用程式專用密碼>' > ~/.fs-smtp-password
+umask 177     # 之後建立的檔案只有擁有者可讀寫（權限 600）
+cat > ~/.fs-smtp <<'EOF2'
+FS_SMTP_HOST=smtp.zoho.com
+FS_SMTP_PORT=465
+FS_SMTP_USER=mailbox@example.com
+FS_SMTP_PASSWORD=<應用程式專用密碼>
+FS_MAIL_FROM=fs <admin@example.com>
+EOF2
+chmod 600 ~/.fs-smtp
 ```
 
+另外在 `~/fs.env` 設定信裡連結用的網址：`FS_PUBLIC_URL=https://fs.example.com`。
+
+- 這個檔只有伺服器程式自己在啟動時讀取，**不會**進入 systemd 的環境變數，也不會出現在日誌、網頁或 API。
+- 程式會檢查權限：檔案只要讓同群組或其他使用者可讀（不是 600），或擁有者不是執行服務的使用者，就**拒絕使用並關閉寄信**，日誌會出現 `mail is OFF: …`（網站仍正常運作）。修正：`chmod 600 ~/.fs-smtp`，再重啟服務。
+- 檔案位置可用 `FS_SMTP_FILE=/path` 改。沒有這個檔時，才會退回讀環境變數 `FS_SMTP_*`（舊做法，仍可用）。
+- 備份腳本**不會**備份這個檔（避免把密碼複製到備份與遠端）；還原後請重新建立專用密碼。
 - `FS_SMTP_USER` 是登入 SMTP 的信箱；`FS_MAIL_FROM` 是收件人看到的寄件人，兩者可以不同，但寄件位址必須是 Zoho 上該信箱的**別名**，否則會被拒收。
 - 帳號有開二步驟驗證時，密碼請用 Zoho 的「應用程式專用密碼」。
 - 重啟後日誌會出現 `mail notifications on`。寄信失敗只會在日誌記錄 `[mail] could not notify …`，不影響審核本身。

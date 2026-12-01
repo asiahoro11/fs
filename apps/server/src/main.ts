@@ -55,11 +55,17 @@ try {
 }
 console.log(`database: ${ctx.db.dialect === 'postgres' ? 'PostgreSQL' : `SQLite (${config.dbPath})`}`);
 // Mail (optional): tell people when their sign-up is approved. FS_PUBLIC_URL is the address put in the message.
-const sendMail = smtpSenderFromEnv(process.env);
+let sendMail: ReturnType<typeof smtpSenderFromEnv>;
+try {
+  sendMail = smtpSenderFromEnv(process.env);
+} catch (err) {
+  // A bad mail setup (e.g. a settings file others can read) turns mail off but does not take the site down.
+  console.error(`mail is OFF: ${(err as Error).message}`);
+}
 if (sendMail) {
   ctx.mail = sendMail;
   notifyOnApproval(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
-  console.log(`mail notifications on (from ${process.env.FS_MAIL_FROM})`);
+  console.log('mail notifications on');
 }
 const app = createApp(ctx, [sso, office].filter((p): p is NonNullable<typeof p> => !!p));
 
