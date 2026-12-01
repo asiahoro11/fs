@@ -1,7 +1,24 @@
 import { useEffect, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import { api, type User } from './api';
 import { useT } from './i18n';
 import { Modal, useToast } from './ui';
+
+/** QR code of the otpauth:// URI as an image (drawn in the browser: the secret never goes to a third party). */
+function QrImage({ text, alt }: { text: string; alt: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      const qr = qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      setSrc(qr.createDataURL(5, 4));
+    } catch {
+      setSrc(null); // too long for a QR: the setup key below still works
+    }
+  }, [text]);
+  return src ? <img className="qr" src={src} alt={alt} width={220} height={220} /> : null;
+}
 
 /** The signed-in person's security settings: two-step verification (TOTP). */
 export function SecurityDialog({ user, onClose, onChanged }: { user: User; onClose: () => void; onChanged: () => void }) {
@@ -80,6 +97,7 @@ export function SecurityDialog({ user, onClose, onChanged }: { user: User; onClo
           }}
         >
           <p>{t('twoFactorStep1')}</p>
+          <QrImage text={setup.uri} alt={t('twoFactorQrAlt')} />
           <label className="field">
             <span>{t('twoFactorKey')}</span>
             <input readOnly value={setup.secret.replace(/(.{4})/g, '$1 ').trim()} onFocus={(e) => e.currentTarget.select()} spellCheck={false} />
