@@ -93,11 +93,15 @@ docker compose up -d --build
 [.github/workflows/docker.yml](../.github/workflows/docker.yml) 會自動處理：
 
 - **push 到 main、pull request**：跑 typecheck、lint、測試，再建置映像檔、啟動它並檢查 `/healthz` 與網頁（只驗證，不發佈）。
-- **推 `vX.Y.Z` 標籤**：通過上面的檢查後，發佈 `ghcr.io/<owner>/fs-core` 的 `X.Y.Z`、`X.Y`、`latest`（amd64 與 arm64）。
+- **推 `vX.Y.Z` 標籤**：通過上面的檢查後，發佈 `ghcr.io/<owner>/fs-core` 的 `X.Y.Z`、`X.Y`、`latest`（預設只有 amd64）。
 
 ```bash
 git tag v0.1.0 && git push origin v0.1.0
 ```
+
+- 只改 `docs/`、`*.md`、`LICENSE` 的 push 與 PR 不會觸發（標籤一定會跑）。
+- **arm64 預設關閉**（用 QEMU 模擬，很耗時間；私有 repo 會吃免費分鐘數）。需要時到 GitHub：Settings → Secrets and variables → Actions →
+  Variables，新增 `FS_DOCKER_ARM64` = `true`，之後發佈的版本就會同時包含 arm64。
 
 第一次發佈後，到 GitHub 的 Packages 把 `fs-core` 設為 **Public**，別人才能不登入就拉取。
 使用者只要在 `.env` 設 `FS_IMAGE=ghcr.io/<owner>/fs-core:0.1.0`，就不必 clone 後自己建置。版本號請與 git tag 一致。
