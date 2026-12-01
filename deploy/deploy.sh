@@ -22,9 +22,10 @@ REV="$(git rev-parse --short HEAD)"
 if [ -n "$(git status --porcelain)" ]; then REV="$REV-dirty"; fi
 
 echo "==> checks ($REV)"
-npm run typecheck >/dev/null
-npm test >/dev/null
-npm run build >/dev/null
+quiet() { local out; out="$("$@" 2>&1)" || { echo "$out" >&2; echo "FAILED: $*" >&2; exit 1; }; }
+quiet npm run typecheck
+quiet npm test
+quiet npm run build
 
 echo "==> upload to $TARGET:~/$APP_DIR"
 LOCK_BEFORE="$(ssh "$TARGET" "cd $APP_DIR 2>/dev/null && sha256sum package-lock.json | cut -d' ' -f1 || true")"
