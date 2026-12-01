@@ -148,8 +148,8 @@ export function NodeTable({
 /** Opens the online editor (read-only for viewers). */
 function EditButton({ n, onPreview }: { n: NodeDto; onPreview?: (n: NodeDto) => void }) {
   const { t } = useT();
-  if (imageTypeFor(n) && onPreview) return <IconButton icon="image" label={`${t('preview')}: ${n.name}`} onClick={() => onPreview(n)} />;
   const features = useFeatures();
+  if (imageTypeFor(n) && onPreview) return <IconButton icon="image" label={`${t('preview')}: ${n.name}`} onClick={() => onPreview(n)} />;
   if (!editorFor(n, features)) return null;
   const canWrite = n.role === 'editor' || n.role === 'owner';
   return <IconButton icon="code" label={`${canWrite ? t('edit') : t('view')}: ${n.name}`} onClick={() => navigate(`/edit/${n.id}`)} />;
@@ -206,6 +206,16 @@ type Dialog =
   | { kind: 'purge'; node: NodeDto }
   | null;
 
+/** What opening a file does: preview an image, edit/view it online when an editor exists, else show its versions. */
+function useOpenFile(setDialog: (d: Dialog) => void) {
+  const features = useFeatures();
+  return (n: NodeDto) => {
+    if (imageTypeFor(n)) return setDialog({ kind: 'preview', node: n });
+    if (editorFor(n, features)) return navigate(`/edit/${n.id}`);
+    setDialog({ kind: 'versions', node: n });
+  };
+}
+
 // ------------------------------------------------------------------ my files / any folder
 
 export function FolderView({ user, folderId }: { user: User; folderId: string | null }) {
@@ -216,6 +226,7 @@ export function FolderView({ user, folderId }: { user: User; folderId: string | 
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
+  const openFile = useOpenFile(setDialog);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -418,7 +429,7 @@ export function FolderView({ user, folderId }: { user: User; folderId: string | 
             setAll: (on) => setSelected(on ? new Set(data.children.filter(selectable).map((n) => n.id)) : new Set()),
           }}
           onOpen={(n) =>
-            n.type === 'folder' ? navigate(`/f/${n.id}`) : setDialog({ kind: imageTypeFor(n) ? 'preview' : 'versions', node: n })
+            n.type === 'folder' ? navigate(`/f/${n.id}`) : openFile(n)
           }
           actions={(n) => (
             <>
@@ -680,6 +691,7 @@ export function SharedView() {
   const { t, err } = useT();
   const toast = useToast();
   const [dialog, setDialog] = useState<Dialog>(null);
+  const openFile = useOpenFile(setDialog);
   const { data, error, reload } = useLoader(() => api.sharedWithMe(), []);
   useEffect(() => {
     document.title = `${t('sharedWithMe')} · ${t('appName')}`;
@@ -696,7 +708,7 @@ export function SharedView() {
         <NodeTable
           items={data.items}
           empty={t('emptyShared')}
-          onOpen={(n) => (n.type === 'folder' ? navigate(`/f/${n.id}`) : setDialog({ kind: imageTypeFor(n) ? 'preview' : 'versions', node: n }))}
+          onOpen={(n) => (n.type === 'folder' ? navigate(`/f/${n.id}`) : openFile(n))}
           actions={(n) =>
             n.type === 'file' && (
               <>
