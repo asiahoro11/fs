@@ -716,6 +716,7 @@ const ACTION_KEYS = {
   'user.enabled': 'auditUserEnabled',
   'user.reset_password': 'auditResetPassword',
   'user.reset_2fa': 'auditReset2fa',
+  'user.password_reset_self': 'auditPasswordResetSelf',
   'user.deleted': 'auditUserDeleted',
   'user.sessions_revoked': 'auditSessionsRevoked',
   'role.admin_granted': 'auditAdminGranted',

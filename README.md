@@ -24,7 +24,7 @@ Developing the UI with hot reload: run `npm run dev` (API on :3000) and, in anot
 | `FS_MAX_UPLOAD_BYTES` | 5 GiB | per file |
 | `FS_ALLOW_REGISTRATION` | `true` | the first account is always allowed and becomes admin |
 | `FS_REGISTRATION_APPROVAL` | `true` | sign-ups wait for an administrator's approval, then must bind an authenticator app (TOTP) at first sign-in. `false` = open sign-up as before |
-| `FS_SMTP_HOST` / `FS_SMTP_PORT` | – / `465` | turns on email: people are told when their sign-up is approved. 465 = TLS, 587 = STARTTLS. Also needs `FS_SMTP_USER`, `FS_SMTP_PASSWORD_FILE` (file, mode 600) and `FS_MAIL_FROM` (what recipients see; may differ from the login mailbox when the provider allows it, e.g. an alias). `FS_PUBLIC_URL` is the address put in the message. Unset = no mail |
+| `FS_SMTP_HOST` / `FS_SMTP_PORT` | – / `465` | turns on email: people are told when their sign-up is approved. 465 = TLS, 587 = STARTTLS. Also needs `FS_SMTP_USER`, `FS_SMTP_PASSWORD_FILE` (file, mode 600) and `FS_MAIL_FROM` (what recipients see; may differ from the login mailbox when the provider allows it, e.g. an alias). `FS_PUBLIC_URL` is the address put in the message. Unset = no mail. With mail and `FS_PUBLIC_URL` set, the login page also offers *Forgot password* (one-time link, 1 h; two-step verification still applies after a reset) |
 | `FS_DEFAULT_QUOTA_GB` | `0` | storage quota per account (0 = unlimited); admins can override per user |
 | `FS_TRUST_PROXY` | `false` | set `true` only behind a reverse proxy that **overwrites** `X-Forwarded-For`; rate limits then key on its last entry |
 | `FS_ONLYOFFICE_URL` / `FS_ONLYOFFICE_JWT_SECRET` | – | turn on Office editing, see docs/ONLYOFFICE.md |

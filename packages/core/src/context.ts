@@ -13,6 +13,8 @@ export interface Config {
   allowRegistration: boolean;
   /** true = a self-registered account waits for an administrator, then must bind an authenticator app before its first session. */
   registrationApproval: boolean;
+  /** Public address of this server (https://fs.example.com), used for links in emails. */
+  publicUrl?: string;
   sessionTtlMs: number;
   /** Unfinished resumable uploads are discarded after this much inactivity. */
   uploadTtlMs: number;
@@ -106,6 +108,8 @@ export interface Ctx {
   features: Record<string, unknown>;
   /** Request counters since start, for the admin host-status page. */
   stats: { startedAt: number; requests: number; clientErrors: number; serverErrors: number };
+  /** Outgoing mail, when the server is configured with SMTP. Without it, features that need email are off. */
+  mail?: (message: { to: string; subject: string; text: string }) => Promise<void>;
 }
 
 export async function createContext(config: Config, overrides: { blobs?: BlobStore; db?: Db } = {}): Promise<Ctx> {

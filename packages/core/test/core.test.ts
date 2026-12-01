@@ -392,6 +392,7 @@ describe('external identities (SSO / directory)', () => {
     expect(await (await app.request('/api/auth/providers')).json()).toEqual({
       local: true,
       registration: true,
+      passwordReset: false, // no mail configured
       providers: [{ id: 'ldap', type: 'ldap', label: 'Corp directory' }],
       features: {},
     });

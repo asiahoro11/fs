@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, setToken, type AuthProviders, type SignInStep, type User } from './api';
+import { navigate } from './router';
 import { useT } from './i18n';
 import { BindTotp } from './Security';
 import { LangSwitch } from './ui';
@@ -20,6 +21,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
   // An approved sign-up that still has to bind an authenticator app.
   const [bind, setBind] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [forgot, setForgot] = useState(false);
 
   useEffect(() => {
     api
@@ -38,6 +40,46 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
   const showLdap = !!ldap && (kind === 'ldap' || !providers.local);
   const showLocal = providers.local && !showLdap;
   const signUp = showLocal && mode === 'up';
+
+  if (forgot) {
+    return (
+      <main className="auth">
+        <form
+          className="card"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError('');
+            try {
+              await api.requestPasswordReset(email);
+              setNotice(t('forgotSent'));
+              setForgot(false);
+            } catch (ex) {
+              setError(err(ex));
+            }
+            setBusy(false);
+          }}
+        >
+          <h1>{t('forgotTitle')}</h1>
+          <p className="muted">{t('forgotBody')}</p>
+          <label className="field">
+            <span>{t('email')}</span>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" autoCapitalize="off" spellCheck={false} required autoFocus />
+          </label>
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+          <button type="submit" className="primary block" disabled={busy}>
+            {t('forgotSend')}
+          </button>
+          <button type="button" className="link" onClick={() => (setForgot(false), setError(''))}>
+            {t('twoFactorBack')}
+          </button>
+        </form>
+        <LangSwitch />
+      </main>
+    );
+  }
 
   if (bind) {
     return (
@@ -202,6 +244,11 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
             {signUp ? t('signUp') : t('signIn')}
           </button>
         )}
+        {showLocal && providers.passwordReset && mode === 'in' && (
+          <button type="button" className="link" onClick={() => (setForgot(true), setError(''), setNotice(''))}>
+            {t('forgotLink')}
+          </button>
+        )}
         {showLocal && providers.registration && (
           <button type="button" className="link" onClick={() => (setMode(mode === 'in' ? 'up' : 'in'), setError(''))}>
             {mode === 'in' ? t('noAccount') : t('haveAccount')}
@@ -212,6 +259,74 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
             {showLdap ? t('useLocalAccount') : t('useDirectoryAccount', { name: ldap.label })}
           </button>
         )}
+      </form>
+      <LangSwitch />
+    </main>
+  );
+}
+
+/** Page behind the link in the reset email: choose a new password. Signing in afterwards works as usual (two-step still applies). */
+export function ResetPassword() {
+  const { t, err } = useT();
+  const token = new URLSearchParams(location.search).get('token') ?? '';
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+
+  if (done) {
+    return (
+      <main className="auth">
+        <div className="card">
+          <h1>{t('resetDoneTitle')}</h1>
+          <p>{t('resetDoneBody')}</p>
+          <button type="button" className="primary block" onClick={() => navigate('/')}>
+            {t('signIn')}
+          </button>
+        </div>
+        <LangSwitch />
+      </main>
+    );
+  }
+  return (
+    <main className="auth">
+      <form
+        className="card"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (password !== again) return setError(t('resetMismatch'));
+          setBusy(true);
+          setError('');
+          try {
+            await api.completePasswordReset(token, password);
+            setToken(null);
+            setDone(true);
+          } catch (ex) {
+            setError(err(ex));
+            setBusy(false);
+          }
+        }}
+      >
+        <h1>{t('resetTitle')}</h1>
+        <label className="field">
+          <span>{t('resetNewPassword')}</span>
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required autoFocus />
+          <small className="muted">{t('passwordHint')}</small>
+        </label>
+        <label className="field">
+          <span>{t('resetRepeat')}</span>
+          <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" minLength={8} required />
+        </label>
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+        <button type="submit" className="primary block" disabled={busy || !token}>
+          {t('resetSubmit')}
+        </button>
+        <button type="button" className="link" onClick={() => navigate('/')}>
+          {t('twoFactorBack')}
+        </button>
       </form>
       <LangSwitch />
     </main>

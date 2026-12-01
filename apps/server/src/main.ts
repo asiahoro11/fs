@@ -15,6 +15,7 @@ const config = defaultConfig({
   maxUploadBytes: Number(process.env.FS_MAX_UPLOAD_BYTES ?? 5 * 1024 ** 3),
   allowRegistration: process.env.FS_ALLOW_REGISTRATION !== 'false',
   registrationApproval: process.env.FS_REGISTRATION_APPROVAL !== 'false',
+  ...(process.env.FS_PUBLIC_URL ? { publicUrl: process.env.FS_PUBLIC_URL } : {}),
   defaultQuotaBytes: Math.round(Number(process.env.FS_DEFAULT_QUOTA_GB ?? 0) * 1024 ** 3),
   localLogin: process.env.FS_LOCAL_LOGIN !== 'false',
   trustProxy: process.env.FS_TRUST_PROXY === 'true',
@@ -56,6 +57,7 @@ console.log(`database: ${ctx.db.dialect === 'postgres' ? 'PostgreSQL' : `SQLite 
 // Mail (optional): tell people when their sign-up is approved. FS_PUBLIC_URL is the address put in the message.
 const sendMail = smtpSenderFromEnv(process.env);
 if (sendMail) {
+  ctx.mail = sendMail;
   notifyOnApproval(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
   console.log(`mail notifications on (from ${process.env.FS_MAIL_FROM})`);
 }

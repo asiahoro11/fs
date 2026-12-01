@@ -8,7 +8,8 @@ export type Route =
   | { page: 'admin' }
   | { page: 'recovery' }
   | { page: 'edit'; id: string }
-  | { page: 'public'; token: string };
+  | { page: 'public'; token: string }
+  | { page: 'reset' };
 
 export function parse(path: string): Route {
   const seg = path.split('/').filter(Boolean).map(decodeURIComponent);
@@ -19,6 +20,7 @@ export function parse(path: string): Route {
   if (seg[0] === 'admin') return { page: 'admin' };
   if (seg[0] === 'recovery') return { page: 'recovery' };
   if (seg[0] === 'edit' && seg[1]) return { page: 'edit', id: seg[1] };
+  if (seg[0] === 'reset-password') return { page: 'reset' };
   if (seg[0] === 's' && seg[1]) return { page: 'public', token: seg[1] };
   return { page: 'folder', id: null };
 }

@@ -20,3 +20,4 @@ export { hostStatus, warningsFor, type HostStatus } from './hoststatus';
 export * as groups from './groups';
 export { loginExternal, startSession, type ExternalLogin } from './identity';
 export { notifyOnApproval, type MailMessage, type MailSender } from './notify';
+export { passwordResetAvailable } from './passwordreset';

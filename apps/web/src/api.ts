@@ -54,6 +54,8 @@ export interface GrantDto {
 export interface AuthProviders {
   local: boolean;
   registration: boolean;
+  /** Forgot-password is available (the server can send mail). */
+  passwordReset?: boolean;
   providers: Array<{ id: string; type: 'oidc' | 'ldap'; label: string }>;
   features?: Features;
 }
@@ -239,6 +241,9 @@ export const api = {
   /** Password step. For an account with two-step sign-in the answer is a challenge to finish with `twoFactorLogin`. */
   login: (email: string, password: string) =>
     request<SignInStep>('POST', '/api/auth/login', { email, password }, { auth: false }),
+  requestPasswordReset: (email: string) => request<{ ok: true }>('POST', '/api/auth/password-reset/request', { email }, { auth: false }),
+  completePasswordReset: (token: string, password: string) =>
+    request<void>('POST', '/api/auth/password-reset/complete', { token, password }, { auth: false }),
   /** Approved sign-up: start binding the authenticator app, then finish with the first code (which also signs in). */
   setupTwoFactorBegin: (challenge: string) => request<{ secret: string; uri: string }>('POST', '/api/auth/setup-2fa/begin', { challenge }, { auth: false }),
   setupTwoFactorComplete: (challenge: string, code: string) =>

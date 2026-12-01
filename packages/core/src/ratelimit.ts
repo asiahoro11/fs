@@ -62,6 +62,9 @@ export interface RateLimits {
   shareFailLink: Limit;
   /** Requests with an invalid/missing bearer token per client IP. */
   authFailIp: Limit;
+  /** Password-reset emails requested, per client IP and per address (so nobody can flood a mailbox). */
+  resetIp: Limit;
+  resetEmail: Limit;
 }
 
 const MIN = 60_000;
@@ -71,11 +74,13 @@ export const defaultRateLimits = (): RateLimits => ({
   shareFailIp: { max: 20, windowMs: 15 * MIN },
   shareFailLink: { max: 100, windowMs: 15 * MIN },
   authFailIp: { max: 100, windowMs: 15 * MIN },
+  resetIp: { max: 10, windowMs: 60 * MIN },
+  resetEmail: { max: 3, windowMs: 60 * MIN },
 });
 
 export const disabledRateLimits = (): RateLimits => {
   const off = { max: 0, windowMs: MIN };
-  return { loginFailIp: off, registerIp: off, shareFailIp: off, shareFailLink: off, authFailIp: off };
+  return { loginFailIp: off, registerIp: off, shareFailIp: off, shareFailLink: off, authFailIp: off, resetIp: off, resetEmail: off };
 };
 
 export function createLimiters(l: RateLimits) {
@@ -85,5 +90,7 @@ export function createLimiters(l: RateLimits) {
     shareFailIp: new RateLimiter(l.shareFailIp),
     shareFailLink: new RateLimiter(l.shareFailLink),
     authFailIp: new RateLimiter(l.authFailIp),
+    resetIp: new RateLimiter(l.resetIp),
+    resetEmail: new RateLimiter(l.resetEmail),
   };
 }

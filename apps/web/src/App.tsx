@@ -9,7 +9,7 @@ import { GroupsView } from './GroupsView';
 import { RecoveryView } from './RecoveryView';
 import { FolderView, SharedView, TrashView } from './Files';
 import { useT } from './i18n';
-import { Login } from './Login';
+import { Login, ResetPassword } from './Login';
 import { PublicShare } from './PublicShare';
 import { formatSize } from './format';
 import { navigate, parse, usePath } from './router';
@@ -61,6 +61,7 @@ export function App() {
   }, []);
 
   if (route.page === 'public') return <PublicShare token={route.token} />;
+  if (route.page === 'reset') return <ResetPassword />;
   if (checking) return null;
   if (!user) return <Login onLogin={setUser} initialError={ssoError} />;
   if (!features) return null;

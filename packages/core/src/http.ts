@@ -11,6 +11,7 @@ import type { Ctx } from './context';
 import { AppError } from './errors';
 import * as files from './files';
 import { randomToken } from './security';
+import { completePasswordReset, passwordResetAvailable, requestPasswordReset } from './passwordreset';
 import * as groups from './groups';
 import * as quota from './quota';
 import * as sharing from './sharing';
@@ -265,6 +266,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     c.json({
       local: ctx.config.localLogin,
       registration: ctx.config.localLogin && ctx.config.allowRegistration,
+      passwordReset: passwordResetAvailable(ctx),
       providers: ctx.authProviders,
       features: ctx.features,
     }),
@@ -310,6 +312,34 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       if (e instanceof AppError && e.status === 401) ctx.limits.loginFailIp.record(ip);
       throw e;
     }
+  });
+
+  // Forgot password. The answer is the same whether or not the address has an account, and does not wait for the mail.
+  app.post('/api/auth/password-reset/request', async (c) => {
+    requireLocal();
+    const { email } = await body(c, z.object({ email: z.string().max(254) }));
+    ctx.limits.resetIp.consume(clientIp(ctx, c));
+    const key = email.trim().toLowerCase();
+    try {
+      ctx.limits.resetEmail.consume(key); // over budget for this address: quietly send nothing (still the same answer)
+      void requestPasswordReset(ctx, email).catch((err) => console.error('[mail] password reset failed:', (err as Error).message));
+    } catch {
+      /* limited */
+    }
+    return c.json({ ok: true }, 202);
+  });
+  app.post('/api/auth/password-reset/complete', async (c) => {
+    requireLocal();
+    const { token, password } = await body(c, z.object({ token: z.string().max(200), password: z.string().min(8).max(200) }));
+    const ip = clientIp(ctx, c);
+    ctx.limits.loginFailIp.assert(ip);
+    try {
+      await completePasswordReset(ctx, token, password);
+    } catch (e) {
+      if (e instanceof AppError && e.status === 400) ctx.limits.loginFailIp.record(ip);
+      throw e;
+    }
+    return c.body(null, 204);
   });
 
   // Approved sign-ups bind their authenticator app here, before they have a session. The challenge comes from the password step.

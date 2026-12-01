@@ -4,6 +4,7 @@ import { all, migrate, one, type Db } from './db';
 export const COPY_ORDER = [
   'users',
   'recovery_codes',
+  'password_resets',
   'sessions',
   'blobs',
   'nodes',

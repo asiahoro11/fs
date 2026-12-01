@@ -491,6 +491,15 @@ const MIGRATIONS: string[] = [
   /* 11: sign-up approval. pending = waiting for an administrator; approved = may sign in but must bind TOTP first; active = normal */ `
   ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
   `,
+  /* 12: password-reset links (only the hash of the token is stored; a link works once and expires) */ `
+  CREATE TABLE password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX password_resets_user ON password_resets(user_id);
+  `,
 ];
 
 
