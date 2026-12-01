@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createApp, type Ctx } from '../src';
+import { createApp, notifyOnApproval, type Ctx, type MailMessage } from '../src';
 import { base32Decode, hotp, stepAt } from '../src/totp';
 import { testContext } from './testdb';
 
@@ -101,5 +101,33 @@ describe('sign-up: register > approve > bind TOTP', () => {
     const r = await post('/api/auth/register', { email: 'fay@example.com', name: 'fay', password: PW });
     expect((await r.json()).status).toBe('active');
     expect((await (await post('/api/auth/login', { email: 'fay@example.com', password: PW })).json()).token).toBeTruthy();
+  });
+
+  it('emails the person when approved (and only then); a failing mail server does not undo the approval', async () => {
+    const sent: MailMessage[] = [];
+    let fail = false;
+    notifyOnApproval(ctx, async (m) => {
+      if (fail) throw new Error('smtp down');
+      sent.push(m);
+    }, { publicUrl: 'https://fs.example.com' });
+    const admin = await adminToken();
+    const settle = () => new Promise((r) => setTimeout(r, 50));
+    await post('/api/auth/register', { email: 'gus@example.com', name: 'Gus', password: PW });
+    await settle();
+    expect(sent).toHaveLength(0); // registering alone sends nothing
+    const gus = (await users(admin)).find((u) => u.email === 'gus@example.com')!;
+    await post(`/api/admin/users/${gus.id}/approve`, {}, admin);
+    await settle();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe('gus@example.com');
+    expect(sent[0]!.text).toContain('https://fs.example.com');
+    expect(sent[0]!.text).not.toContain(PW);
+
+    fail = true;
+    await post('/api/auth/register', { email: 'hal@example.com', name: 'Hal', password: PW });
+    const hal = (await users(admin)).find((u) => u.email === 'hal@example.com')!;
+    expect((await post(`/api/admin/users/${hal.id}/approve`, {}, admin)).status).toBe(200);
+    await settle();
+    expect((await users(admin)).find((u) => u.email === 'hal@example.com')!.status).toBe('approved');
   });
 });

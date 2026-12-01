@@ -100,7 +100,31 @@ curl http://127.0.0.1:3000/healthz  # 回傳 {"ok":true}
 - 完全關閉自助註冊：`FS_ALLOW_REGISTRATION=false`（管理員仍可在後台新增使用者）。
 - 要求管理員一定要啟用二步驟才能使用後台：`FS_REQUIRE_2FA_ADMIN=true`。
 - 使用者換手機或遺失復原碼：管理後台 → 該使用者 → 「重設二步驟」（會被登出並留下稽核紀錄），對方用密碼登入後重新設定。
-- 通知：系統目前**不會寄信**，審核通過後請自行告知申請人。
+- 通知：設定 SMTP 後（見下一節）審核通過會自動寄信給申請人；沒設定就不寄，請自行告知。
+
+### 5.1 審核通過後寄信通知（選用）
+
+在 `~/fs.env` 加入（以 Zoho 為例；`smtp.zoho.com` 要與你帳號的資料中心一致）：
+
+```
+FS_SMTP_HOST=smtp.zoho.com
+FS_SMTP_PORT=465
+FS_SMTP_USER=asiahoro@yts.idv.tw
+FS_SMTP_PASSWORD_FILE=/home/ubuntu/.fs-smtp-password
+FS_MAIL_FROM=fs <admin@yts.idv.tw>
+FS_PUBLIC_URL=https://你的網址
+```
+
+密碼檔請自己在伺服器上建立並設為只有自己可讀：
+
+```bash
+umask 177; printf '%s\n' '<應用程式專用密碼>' > ~/.fs-smtp-password
+```
+
+- `FS_SMTP_USER` 是登入 SMTP 的信箱；`FS_MAIL_FROM` 是收件人看到的寄件人，兩者可以不同，但寄件位址必須是 Zoho 上該信箱的**別名**，否則會被拒收。
+- 帳號有開二步驟驗證時，密碼請用 Zoho 的「應用程式專用密碼」。
+- 重啟後日誌會出現 `mail notifications on`。寄信失敗只會在日誌記錄 `[mail] could not notify …`，不影響審核本身。
+- 信件內容為中英雙語，只含登入連結與說明，不含任何密碼或驗證碼。
 
 ## 6. 備份與還原
 

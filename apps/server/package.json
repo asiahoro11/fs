@@ -11,10 +11,14 @@
     "migrate-db": "tsx src/migrate-db.ts"
   },
   "dependencies": {
-    "@fs/core": "*",
-    "@hono/node-server": "^1.19.0",
-    "@fs/storage-s3": "*",
     "@fs/auth-sso": "*",
-    "@fs/onlyoffice": "*"
+    "@fs/core": "*",
+    "@fs/onlyoffice": "*",
+    "@fs/storage-s3": "*",
+    "@hono/node-server": "^1.19.0",
+    "nodemailer": "^10.6.2"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
   }
 }

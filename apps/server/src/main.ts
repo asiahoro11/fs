@@ -4,7 +4,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { createApp, createContext, defaultConfig, disabledRateLimits, files, uploads } from '@fs/core';
+import { createApp, createContext, defaultConfig, disabledRateLimits, files, notifyOnApproval, uploads } from '@fs/core';
+import { smtpSenderFromEnv } from './mail';
 import { ssoPluginFromEnv } from '@fs/auth-sso';
 import { officePluginFromEnv } from '@fs/onlyoffice';
 
@@ -52,6 +53,12 @@ try {
   process.exit(1);
 }
 console.log(`database: ${ctx.db.dialect === 'postgres' ? 'PostgreSQL' : `SQLite (${config.dbPath})`}`);
+// Mail (optional): tell people when their sign-up is approved. FS_PUBLIC_URL is the address put in the message.
+const sendMail = smtpSenderFromEnv(process.env);
+if (sendMail) {
+  notifyOnApproval(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
+  console.log(`mail notifications on (from ${process.env.FS_MAIL_FROM})`);
+}
 const app = createApp(ctx, [sso, office].filter((p): p is NonNullable<typeof p> => !!p));
 
 // Discard abandoned resumable uploads (on start, then hourly).
