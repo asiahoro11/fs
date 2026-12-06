@@ -110,6 +110,20 @@ export interface Ctx {
   stats: { startedAt: number; requests: number; clientErrors: number; serverErrors: number };
   /** Outgoing mail, when the server is configured with SMTP. Without it, features that need email are off. */
   mail?: (message: { to: string; subject: string; text: string }) => Promise<void>;
+  /** Supplied by the server: re-reads the mail settings (UI > private file > environment) and swaps `mail` without a restart. */
+  mailControl?: MailControl;
+}
+
+/** Where the mail settings in force come from: saved in the admin UI, the private file, the environment, or nowhere (mail off). */
+export type MailSource = 'ui' | 'file' | 'env' | 'none';
+export interface MailStatus {
+  source: MailSource;
+  /** Why a configured source could not be used (never contains a secret). */
+  error?: string;
+}
+export interface MailControl {
+  status(): MailStatus;
+  reload(): Promise<MailStatus>;
 }
 
 export async function createContext(config: Config, overrides: { blobs?: BlobStore; db?: Db } = {}): Promise<Ctx> {

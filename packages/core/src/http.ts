@@ -4,6 +4,7 @@ import { routePath } from 'hono/route';
 import { z, ZodError } from 'zod';
 import { requireRole } from './acl';
 import * as admin from './admin';
+import * as mailsettings from './mailsettings';
 import { hostStatus } from './hoststatus';
 import { authenticate, login, logout, register } from './auth';
 import { beginTwoFactorSetup, beginTwoFactorSetupByChallenge, completeTwoFactorLogin, completeTwoFactorSetup, disableTwoFactor, enableTwoFactor, recoveryCodesLeft } from './twofactor';
@@ -709,6 +710,21 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     return c.json({ group: await admin.setGroupQuota(ctx, adminOnly(c), c.req.param('id'), quotaBytes) });
   });
   app.get('/api/admin/host', async (c) => c.json(await hostStatus(ctx, adminOnly(c))));
+  // Mail (SMTP) settings. GET returns only WHERE the settings in force come from, never a saved value; the password is write-only.
+  app.get('/api/admin/mail', async (c) => c.json(await mailsettings.mailStatus(ctx, adminOnly(c))));
+  app.put('/api/admin/mail', async (c) => {
+    const input = await body(
+      c,
+      z.object({ host: z.string().max(253), port: z.number().int().min(1).max(65535), user: z.string().max(254), password: z.string().min(1).max(500), from: z.string().max(320) }),
+    );
+    return c.json(await mailsettings.saveMailSettings(ctx, adminOnly(c), input));
+  });
+  app.delete('/api/admin/mail', async (c) => c.json(await mailsettings.resetMailSettings(ctx, adminOnly(c))));
+  app.post('/api/admin/mail/test', async (c) => {
+    const { to } = await body(c, z.object({ to: z.string().max(254).optional() }));
+    await mailsettings.sendTestMail(ctx, adminOnly(c), to);
+    return c.body(null, 204);
+  });
   app.get('/api/admin/users', async (c) => c.json({ users: await admin.listUsers(ctx, adminOnly(c)) }));
   app.post('/api/admin/users', async (c) => {
     const input = await body(

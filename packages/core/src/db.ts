@@ -500,6 +500,13 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX password_resets_user ON password_resets(user_id);
   `,
+  /* 13: instance settings an administrator edits in the web UI (key -> JSON text; secrets inside are encrypted by the writer) */ `
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 

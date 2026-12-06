@@ -4,8 +4,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { createApp, createContext, defaultConfig, disabledRateLimits, files, notifyAdminsOfSignup, notifyOnApproval, uploads } from '@fs/core';
-import { smtpSenderFromEnv } from './mail';
+import { createApp, createContext, defaultConfig, disabledRateLimits, files, notifyAdminsOfSignup, notifyOnApproval, uploads, type MailSender } from '@fs/core';
+import { createMailer } from './mail';
 import { ssoPluginFromEnv } from '@fs/auth-sso';
 import { officePluginFromEnv } from '@fs/onlyoffice';
 
@@ -54,20 +54,20 @@ try {
   process.exit(1);
 }
 console.log(`database: ${ctx.db.dialect === 'postgres' ? 'PostgreSQL' : `SQLite (${config.dbPath})`}`);
-// Mail (optional): tell people when their sign-up is approved. FS_PUBLIC_URL is the address put in the message.
-let sendMail: ReturnType<typeof smtpSenderFromEnv>;
-try {
-  sendMail = smtpSenderFromEnv(process.env);
-} catch (err) {
-  // A bad mail setup (e.g. a settings file others can read) turns mail off but does not take the site down.
-  console.error(`mail is OFF: ${(err as Error).message}`);
-}
-if (sendMail) {
-  ctx.mail = sendMail;
-  notifyOnApproval(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
-  notifyAdminsOfSignup(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
-  console.log('mail notifications on');
-}
+// Mail (optional): tell people when their sign-up is approved, and let them reset a password. Settings come from the
+// admin console (saved in the database), else the private file ~/.fs-smtp, else the environment (see mail.ts), and can
+// be changed while running. FS_PUBLIC_URL is the address put in the messages.
+const mailer = createMailer(ctx, process.env);
+ctx.mailControl = mailer;
+const mail = await mailer.reload();
+if (mail.error) console.error(`mail: ${mail.error}`);
+console.log(mail.source === 'none' ? 'mail is OFF (not configured)' : `mail notifications on (settings from ${mail.source})`);
+// Handlers are always registered and look the sender up at send time, so turning mail on or off needs no restart.
+const sendMail: MailSender = async (m) => {
+  if (ctx.mail) await ctx.mail(m);
+};
+notifyOnApproval(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
+notifyAdminsOfSignup(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
 const app = createApp(ctx, [sso, office].filter((p): p is NonNullable<typeof p> => !!p));
 
 // Discard abandoned resumable uploads (on start, then hourly).

@@ -67,6 +67,14 @@ export interface RecoveryEntry {
   createdAt: number;
   baseVersion: number;
 }
+export interface MailAdminStatus {
+  source: 'ui' | 'file' | 'env' | 'none';
+  error?: string;
+  active: boolean;
+  hasSaved: boolean;
+  defaults: { port: number };
+  available: boolean;
+}
 export interface HostStatus {
   at: number;
   host: { hostname: string; platform: string; release: string; arch: string; uptimeSec: number; cpuModel: string; cpuCount: number; load: [number, number, number] };
@@ -346,6 +354,10 @@ export const api = {
   addSubgroup: (id: string, groupId: string) => request<{ subgroup: SubgroupDto }>('POST', `/api/groups/${id}/subgroups`, { groupId }),
   removeSubgroup: (id: string, childId: string) => request<void>('DELETE', `/api/groups/${id}/subgroups/${childId}`),
   adminHost: () => request<HostStatus>('GET', '/api/admin/host'),
+  adminMail: () => request<MailAdminStatus>('GET', '/api/admin/mail'),
+  adminSaveMail: (m: { host: string; port: number; user: string; password: string; from: string }) => request<MailAdminStatus>('PUT', '/api/admin/mail', m),
+  adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),
+  adminTestMail: (to?: string) => request<void>('POST', '/api/admin/mail/test', to ? { to } : {}),
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
   adminCreateUser: (u: { email: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>
