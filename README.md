@@ -3,6 +3,7 @@
 Upload / download, folders, per-user permissions, public share links, **full version history and rollback**.
 TypeScript, SQLite (built-in `node:sqlite`, no native modules) or PostgreSQL, pluggable blob storage. Licensed AGPL-3.0.
 
+**繁體中文：[說明](README.zh-TW.md) · [使用手冊（含圖片）](docs/MANUAL.md)**  
 **Installing on a server (繁體中文): [docs/INSTALL.md](docs/INSTALL.md)**  
 **Docker (繁體中文; includes OnlyOffice, PostgreSQL, HTTPS): [docs/DOCKER.md](docs/DOCKER.md)**
 
