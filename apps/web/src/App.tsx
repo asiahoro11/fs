@@ -177,15 +177,16 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
   const held = useRecoveryCount(!!features.office);
   const path = usePath();
   const route = parse(path);
-  const items: Array<{ to: string; label: string; icon: IconName; active: boolean; action?: () => void }> = [
-    { to: '/', label: t('myFiles'), icon: 'folder', active: route.page === 'folder' },
-    { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared' },
-    { to: '/groups', label: t('groups'), icon: 'group', active: route.page === 'groups' },
-    { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash' },
-    ...(features.sync && syncAllowed ? [{ to: '/sync', label: t('syncNav'), icon: 'sync' as IconName, active: false, action: () => setSyncOpen(true) }] : []),
-    ...(features.agent ? [{ to: '/agent', label: t('agentNav'), icon: 'code' as IconName, active: route.page === 'agent' }] : []),
-    ...(held > 0 ? [{ to: '/recovery', label: `${t('recovery')} (${held})`, icon: 'alert' as IconName, active: route.page === 'recovery' }] : []),
-    ...(user.isAdmin ? [{ to: '/admin', label: t('admin'), icon: 'settings' as IconName, active: route.page === 'admin' }] : []),
+  // Three groups, divided by a line: where the files are, tools that work on them, and administration.
+  const items: Array<{ to: string; label: string; icon: IconName; active: boolean; action?: () => void; group: number }> = [
+    { to: '/', label: t('myFiles'), icon: 'folder', active: route.page === 'folder', group: 0 },
+    { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared', group: 0 },
+    { to: '/groups', label: t('groups'), icon: 'group', active: route.page === 'groups', group: 0 },
+    { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash', group: 0 },
+    ...(features.sync && syncAllowed ? [{ to: '/sync', label: t('syncNav'), icon: 'sync' as IconName, active: false, action: () => setSyncOpen(true), group: 1 }] : []),
+    ...(features.agent ? [{ to: '/agent', label: t('agentNav'), icon: 'code' as IconName, active: route.page === 'agent', group: 1 }] : []),
+    ...(held > 0 ? [{ to: '/recovery', label: `${t('recovery')} (${held})`, icon: 'alert' as IconName, active: route.page === 'recovery', group: 1 }] : []),
+    ...(user.isAdmin ? [{ to: '/admin', label: t('admin'), icon: 'settings' as IconName, active: route.page === 'admin', group: 2 }] : []),
   ];
   return (
     <div className="shell">
@@ -194,9 +195,10 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
           <Icon name="folder" size={22} /> {t('appName')}
         </div>
         <nav aria-label="Main">
-          {items.map((i) => (
+          {items.map((i, n) => (
             <a
               key={i.to}
+              className={n > 0 && items[n - 1]!.group !== i.group ? 'group-start' : undefined}
               href={i.to}
               aria-current={i.active ? 'page' : undefined}
               onClick={(e) => {
@@ -209,7 +211,9 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
             </a>
           ))}
         </nav>
-        <StorageMeter />
+        <div className="sidebar-meter">
+          <StorageMeter />
+        </div>
         <div className="sidebar-foot">
           <LangSwitch />
           <div className="me">
