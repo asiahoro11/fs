@@ -77,7 +77,7 @@ export interface MailAdminStatus {
   available: boolean;
 }
 export type AgentLevel = 'read' | 'write' | 'delete';
-export interface AgentStatus { telegram: boolean; discord: boolean; line: boolean; voice: boolean; model: string | null; effort: string | null }
+export interface AgentStatus { telegram: boolean; discord: boolean; line: boolean; voice: boolean; model: string | null; effort: string | null; provider?: string | null }
 export interface AgentGrant { id: string; label: string; level: AgentLevel; rootNodeId: string; createdAt: number; expiresAt: number; revokedAt: number | null; folderPath: string | null }
 export interface AgentChat { channel: string; chatId: string; grantId: string; label: string; createdAt: number }
 export interface AgentAudit { id: string; grantId: string | null; action: string; detail: string | null; outcome: string; at: number }
@@ -87,7 +87,10 @@ export interface AgentAdminSettings {
   channels: Record<AgentChannelName, { configured: boolean; source: 'file' | 'env' | 'none' }>;
   agentError: string | null;
   defaults: { model: string; effort: string };
+  /** What the AI uses now (never a secret). */
+  ai: { provider: AiProvider; baseUrl: string; model: string; effort: string; hasKey: boolean };
 }
+export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'custom';
 export interface McpKey { id: string; label: string; createdAt: number; lastUsedAt: number | null; revokedAt: number | null }
 
 export interface SyncPairDto {

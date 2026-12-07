@@ -8,7 +8,7 @@ export const CHANNEL_KEYS = {
   telegram: ['FS_AGENT_TELEGRAM_TOKEN'],
   discord: ['FS_AGENT_DISCORD_TOKEN'],
   line: ['FS_AGENT_LINE_CHANNEL_SECRET', 'FS_AGENT_LINE_ACCESS_TOKEN'],
-  ai: ['ANTHROPIC_API_KEY', 'FS_AGENT_MODEL', 'FS_AGENT_EFFORT'],
+  ai: ['ANTHROPIC_API_KEY', 'FS_AGENT_AI_PROVIDER', 'FS_AGENT_AI_BASE_URL', 'FS_AGENT_AI_KEY', 'FS_AGENT_MODEL', 'FS_AGENT_EFFORT'],
 } as const;
 export type ChannelName = keyof typeof CHANNEL_KEYS;
 export const CHANNEL_NAMES = Object.keys(CHANNEL_KEYS) as ChannelName[];
@@ -46,14 +46,30 @@ export function channelStates(env: Record<string, string | undefined>): Record<C
   const out = {} as Record<ChannelName, ChannelState>;
   for (const name of CHANNEL_NAMES) {
     // LINE needs both halves; the AI group counts as set once a key is present (Claude can also be reached through `ant auth login`).
-    const required = name === 'line' ? CHANNEL_KEYS.line : name === 'ai' ? (['ANTHROPIC_API_KEY'] as const) : CHANNEL_KEYS[name];
     const inFile = (k: string) => !!file[k];
     const inEnv = (k: string) => !!(env[k] || env[`${k}_FILE`]);
+    // The AI group counts as set once its provider has what it needs: Claude's key (it can also be reached through `ant auth login`),
+    // or for the others a model and a key (a model you run yourself needs no key).
+    const provider = file.FS_AGENT_AI_PROVIDER || env.FS_AGENT_AI_PROVIDER || 'anthropic';
+    const required = name === 'line' ? CHANNEL_KEYS.line : name === 'ai' ? (provider === 'anthropic' ? (['ANTHROPIC_API_KEY'] as const) : provider === 'custom' ? (['FS_AGENT_MODEL', 'FS_AGENT_AI_BASE_URL'] as const) : (['FS_AGENT_MODEL', 'FS_AGENT_AI_KEY'] as const)) : CHANNEL_KEYS[name];
     const fromFile = required.every(inFile);
     const fromEnv = required.every((k) => inFile(k) || inEnv(k));
     out[name] = { configured: fromEnv, source: fromFile ? 'file' : fromEnv ? 'env' : 'none' };
   }
   return out;
+}
+
+/** What the AI group currently uses, without any secret: for the page to show and to start the form from. */
+export function aiView(env: Record<string, string | undefined>): { provider: string; baseUrl: string; model: string; effort: string; hasKey: boolean } {
+  const e = effectiveAgentEnv(env);
+  const provider = e.FS_AGENT_AI_PROVIDER || 'anthropic';
+  return {
+    provider,
+    baseUrl: e.FS_AGENT_AI_BASE_URL || '',
+    model: e.FS_AGENT_MODEL || '',
+    effort: e.FS_AGENT_EFFORT || '',
+    hasKey: !!(provider === 'anthropic' ? e.ANTHROPIC_API_KEY || e.ANTHROPIC_API_KEY_FILE : e.FS_AGENT_AI_KEY || e.FS_AGENT_AI_KEY_FILE),
+  };
 }
 
 /** Save (values) or remove (null) one group; other groups in the file are untouched. */

@@ -13,7 +13,7 @@ describe('settings', () => {
       const f = join(dir, 'tg');
       writeFileSync(f, ' 123:abc\n');
       const cfg = agentConfigFromEnv({ FS_AGENT_TELEGRAM_TOKEN_FILE: f, FS_AGENT_TELEGRAM_TOKEN: 'ignored', ANTHROPIC_API_KEY: 'sk-x' })!;
-      expect(cfg).toMatchObject({ telegram: { token: '123:abc' }, line: undefined, anthropicKey: 'sk-x', model: 'claude-opus-5-5', effort: 'medium', dailyUnits: 1_000_000 });
+      expect(cfg).toMatchObject({ telegram: { token: '123:abc' }, line: undefined, ai: { provider: 'anthropic', apiKey: 'sk-x', model: 'claude-opus-5-5', effort: 'medium' }, dailyUnits: 1_000_000 });
       writeFileSync(f, '\n');
       expect(() => readSecret({ X_FILE: f }, 'X')).toThrow(/empty/);
     } finally {

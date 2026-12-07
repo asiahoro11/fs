@@ -90,11 +90,11 @@ describe('chat apps and AI', () => {
     await call('PUT', '/api/agent/admin/channels/discord', admin.token, { token: 'MTAx.abcdef.0123456789abcdefghijklmnop' });
     expect((await call('PUT', '/api/agent/admin/channels/line', admin.token, { channelSecret: 'only-one-half' })).status).toBe(400);
     await call('PUT', '/api/agent/admin/channels/ai', admin.token, { model: 'claude-sonnet-5-5' });
-    await call('PUT', '/api/agent/admin/channels/ai', admin.token, { effort: 'low' }); // replaces the group: the model is no longer set
+    await call('PUT', '/api/agent/admin/channels/ai', admin.token, { effort: 'low' }); // adds to the group: the model set before is kept (so is a saved key)
     const s = await (await call('DELETE', '/api/agent/admin/channels/telegram', admin.token)).json();
     expect(s.channels.telegram).toEqual({ configured: false, source: 'none' });
     expect(s.channels.discord.configured).toBe(true);
-    expect(readPrivateFile(env.FS_AGENT_FILE!, ['FS_AGENT_TELEGRAM_TOKEN', 'FS_AGENT_DISCORD_TOKEN', 'FS_AGENT_MODEL', 'FS_AGENT_EFFORT'])).toEqual({ FS_AGENT_DISCORD_TOKEN: 'MTAx.abcdef.0123456789abcdefghijklmnop', FS_AGENT_EFFORT: 'low' });
+    expect(readPrivateFile(env.FS_AGENT_FILE!, ['FS_AGENT_TELEGRAM_TOKEN', 'FS_AGENT_DISCORD_TOKEN', 'FS_AGENT_MODEL', 'FS_AGENT_EFFORT'])).toEqual({ FS_AGENT_DISCORD_TOKEN: 'MTAx.abcdef.0123456789abcdefghijklmnop', FS_AGENT_MODEL: 'claude-sonnet-5-5', FS_AGENT_EFFORT: 'low' });
     expect((await call('PUT', '/api/agent/admin/channels/nope', admin.token, {})).status).toBe(404);
     expect((await call('PUT', '/api/agent/admin/channels/ai', admin.token, { effort: 'turbo' })).status).toBe(400);
   });
@@ -112,5 +112,21 @@ describe('chat apps and AI', () => {
 
   it('Discord alone is enough to turn the agent on', () => {
     expect(agentConfigFromEnv({ FS_AGENT_DISCORD_TOKEN: 'x' })).toMatchObject({ discord: { token: 'x' }, telegram: undefined, line: undefined });
+  });
+
+  it('the AI group: a provider other than Claude is saved without losing what was saved before', async () => {
+    const put = (b: object) => call('PUT', '/api/agent/admin/channels/ai', admin.token, b);
+    expect((await put({ provider: 'openai', model: 'gpt-x' })).status).toBe(400); // a key is needed
+    expect((await put({ provider: 'custom', model: 'llama3.1:8b' })).status).toBe(400); // an address is needed
+    expect((await put({ provider: 'openai', model: 'gpt-x', apiKey: 'sk-openai-secret' })).status).toBe(200);
+    const r = await put({ model: 'gpt-y' }); // only the model changes: the key stays
+    const body = await r.json();
+    expect(body.ai).toMatchObject({ provider: 'openai', model: 'gpt-y', hasKey: true });
+    expect(JSON.stringify(body)).not.toContain('sk-openai-secret');
+    expect(body.channels.ai).toMatchObject({ configured: true, source: 'file' });
+    const cfg = agentConfigFromEnv({ ...effectiveAgentEnv(env), FS_AGENT_TELEGRAM_TOKEN: '1:a' })!;
+    expect(cfg.ai).toMatchObject({ provider: 'openai', apiKey: 'sk-openai-secret', model: 'gpt-y', baseUrl: 'https://api.openai.com/v1' });
+    expect((await put({ provider: 'custom', baseUrl: 'http://localhost:11434/v1', model: 'llama3.1:8b' })).status).toBe(200);
+    expect((await put({ provider: 'custom', baseUrl: 'ftp://nope', model: 'llama3.1:8b' })).status).toBe(400);
   });
 });

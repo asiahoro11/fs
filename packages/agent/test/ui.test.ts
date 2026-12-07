@@ -24,9 +24,9 @@ describe('the pages', () => {
 describe('what the page reads', () => {
   it('status tells whether the bot, voice and which model are on', async () => {
     const alice = await person(w, 'alice@example.com');
-    expect(await (await get('/api/agent/status', alice.token)).json()).toEqual({ telegram: false, discord: false, line: false, voice: false, model: null, effort: null });
-    const on = createApp(w.ctx, [agentPlugin({ status: { telegram: true, discord: true, line: true, voice: true, model: 'claude-opus-5-5', effort: 'medium' } })]);
-    expect(await (await on.request('/api/agent/status', { headers: { authorization: `Bearer ${alice.token}` } })).json()).toEqual({ telegram: true, discord: true, line: true, voice: true, model: 'claude-opus-5-5', effort: 'medium' });
+    expect(await (await get('/api/agent/status', alice.token)).json()).toEqual({ telegram: false, discord: false, line: false, voice: false, model: null, effort: null, provider: null });
+    const on = createApp(w.ctx, [agentPlugin({ status: { telegram: true, discord: true, line: true, voice: true, model: 'claude-opus-5-5', effort: 'medium', provider: 'anthropic' } })]);
+    expect(await (await on.request('/api/agent/status', { headers: { authorization: `Bearer ${alice.token}` } })).json()).toEqual({ telegram: true, discord: true, line: true, voice: true, model: 'claude-opus-5-5', effort: 'medium', provider: 'anthropic' });
   });
 
   it('grants come with the folder path, and a gone folder is reported as such', async () => {

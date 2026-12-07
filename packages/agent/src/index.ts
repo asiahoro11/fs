@@ -5,4 +5,6 @@ export { initAgentSchema } from './agent/schema';
 export { createAgentRuntime } from './agent/runtime';
 export { notifyAdminsInChat } from './agent/notices';
 export { createAgentTools, type AgentTools } from './agent/tools';
+export { openAiCompatibleLlm } from './agent/openai';
+export { AI_PROVIDERS, makeLlm, type AiProvider } from './agent/providers';
 export { createGrant, listGrants, revokeGrant, type Grant, type Level } from './agent/grants';

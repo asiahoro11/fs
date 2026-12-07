@@ -6,7 +6,7 @@ import { createAssistant } from './assistant';
 import { agentConfigFromEnv, type AgentConfig } from './config';
 import { createDiscordGateway, discordBotApi } from './discord';
 import { createLineGateway, lineBotApi } from './line';
-import { anthropicLlm } from './llm';
+import { makeLlm } from './providers';
 import { openAiCompatibleStt } from './stt';
 import { createGateway, telegramBotApi } from './telegram';
 import { createAgentTools } from './tools';
@@ -46,7 +46,7 @@ export function createAgentRuntime(opts: { ctx: Ctx; env: Record<string, string 
     const assistant = createAssistant({
       ctx,
       tools,
-      llm: anthropicLlm({ apiKey: cfg.anthropicKey, model: cfg.model, effort: cfg.effort }),
+      llm: makeLlm(cfg.ai),
       dailyUnits: cfg.dailyUnits,
     });
     const stt = cfg.stt ? openAiCompatibleStt(cfg.stt) : undefined;
@@ -63,7 +63,7 @@ export function createAgentRuntime(opts: { ctx: Ctx; env: Record<string, string 
     if (dcApi && cfg.discord) stops.push(createDiscordGateway({ ctx, api: dcApi, token: cfg.discord.token, assistant, tools, stt, ...voice }).start().stop);
     running = { cfg, line, send };
     console.log(
-      `agent: ${[cfg.telegram ? 'Telegram' : '', cfg.discord ? 'Discord' : '', cfg.line ? 'LINE (webhook /agent/line/webhook)' : ''].filter(Boolean).join(' + ')} on, model ${cfg.model}, effort ${cfg.effort}, ${cfg.dailyUnits} units/day/chat, voice ${cfg.stt ? `on (${cfg.stt.model ?? 'default model'})` : 'off'}`,
+      `agent: ${[cfg.telegram ? 'Telegram' : '', cfg.discord ? 'Discord' : '', cfg.line ? 'LINE (webhook /agent/line/webhook)' : ''].filter(Boolean).join(' + ')} on, AI ${cfg.ai.provider} ${cfg.ai.model}${cfg.ai.provider === 'anthropic' ? `, effort ${cfg.ai.effort}` : ''}, ${cfg.dailyUnits} units/day/chat, voice ${cfg.stt ? `on (${cfg.stt.model ?? 'default model'})` : 'off'}`,
     );
   }
 
@@ -91,7 +91,7 @@ export function createAgentRuntime(opts: { ctx: Ctx; env: Record<string, string 
     error: (): string | null => error,
     status(): AgentStatus {
       const c = running?.cfg;
-      return { telegram: !!c?.telegram, discord: !!c?.discord, line: !!c?.line, voice: !!c?.stt, model: c?.model ?? null, effort: c?.effort ?? null };
+      return { telegram: !!c?.telegram, discord: !!c?.discord, line: !!c?.line, voice: !!c?.stt, model: c?.ai.model ?? null, effort: c?.ai.provider === 'anthropic' ? c.ai.effort : null, provider: c?.ai.provider ?? null };
     },
   };
 }

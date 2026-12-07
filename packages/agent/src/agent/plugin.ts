@@ -20,11 +20,13 @@ export interface AgentStatus {
   voice: boolean;
   model: string | null;
   effort: string | null;
+  /** anthropic, openai, gemini, openrouter or custom. */
+  provider: string | null;
 }
 
 /** What the public LINE webhook route calls with the raw body and the X-Line-Signature header. */
 export type LineWebhook = (body: Buffer, signature: string | undefined) => Promise<{ status: number }>;
-const NO_AGENT: AgentStatus = { telegram: false, discord: false, line: false, voice: false, model: null, effort: null };
+const NO_AGENT: AgentStatus = { telegram: false, discord: false, line: false, voice: false, model: null, effort: null, provider: null };
 /** LINE's webhook bodies are a few kilobytes; anything near this is not from LINE. */
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 
