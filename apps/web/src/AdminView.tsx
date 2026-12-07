@@ -42,6 +42,7 @@ export function AdminView({ me }: { me: User }) {
 
 type Dialog =
   | { kind: 'quota'; user: AdminUser }
+  | { kind: 'loginId'; user: AdminUser }
   | { kind: 'create' }
   | { kind: 'password'; user: AdminUser }
   | { kind: 'disable'; user: AdminUser }
@@ -192,6 +193,9 @@ function UsersTab({ me }: { me: User }) {
                         </button>
                       </>
                     )}
+                    <button type="button" onClick={() => setDialog({ kind: 'loginId', user: u })}>
+                      {t('adminSetLoginId')}
+                    </button>
                     <button type="button" onClick={() => setDialog({ kind: 'quota', user: u })}>
                       {t('adminSetQuota')}
                     </button>
@@ -246,6 +250,17 @@ function UsersTab({ me }: { me: User }) {
           onClose={() => setDialog(null)}
           onCreate={async (u) => {
             await api.adminCreateUser(u);
+            await load();
+          }}
+        />
+      )}
+      {dialog?.kind === 'loginId' && (
+        <LoginIdDialog
+          user={dialog.user}
+          onClose={() => setDialog(null)}
+          onSave={async (v) => {
+            await api.adminUpdateUser(dialog.user.id, { username: v });
+            toast(t('loginIdSaved'));
             await load();
           }}
         />
@@ -526,6 +541,48 @@ function DeleteUserDialog({ user, onClose, onDelete }: { user: AdminUser; onClos
           </button>
           <button type="submit" className="danger" disabled={busy || !matches}>
             {t('adminDelete')}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function LoginIdDialog({ user, onClose, onSave }: { user: AdminUser; onClose: () => void; onSave: (v: string | null) => Promise<void> }) {
+  const { t, err } = useT();
+  const [value, setValue] = useState(user.username ?? '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title={t('adminLoginIdTitle', { name: user.name })} onClose={onClose}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError('');
+          try {
+            await onSave(value.trim() || null);
+            onClose();
+          } catch (ex) {
+            setError(err(ex));
+            setBusy(false);
+          }
+        }}
+      >
+        <label className="field">
+          <span>{t('loginIdOptional')}</span>
+          <input value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={32} data-autofocus autoFocus />
+          <small className="muted">{t('loginIdHint')} {t('adminLoginIdClear')}</small>
+        </label>
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+        <div className="actions">
+          <button type="button" onClick={onClose}>
+            {t('cancel')}
+          </button>
+          <button type="submit" className="primary" disabled={busy || value.trim().toLowerCase() === (user.username ?? '')}>
+            {t('save')}
           </button>
         </div>
       </form>

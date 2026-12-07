@@ -460,7 +460,7 @@ export const api = {
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
   adminCreateUser: (u: { email: string; username?: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>
     request<{ user: AdminUser }>('POST', '/api/admin/users', u),
-  adminUpdateUser: (id: string, changes: { name?: string; isAdmin?: boolean; disabled?: boolean; quotaBytes?: number | null }) =>
+  adminUpdateUser: (id: string, changes: { name?: string; username?: string | null; isAdmin?: boolean; disabled?: boolean; quotaBytes?: number | null }) =>
     request<{ user: AdminUser }>('PATCH', `/api/admin/users/${id}`, changes),
   adminApproveUser: (id: string) => request<{ user: AdminUser }>('POST', `/api/admin/users/${id}/approve`),
   adminRejectUser: (id: string) => request<void>('POST', `/api/admin/users/${id}/reject`),
