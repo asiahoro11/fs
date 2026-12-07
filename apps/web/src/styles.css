@@ -1340,3 +1340,28 @@ button.danger-text {
 .sub-tabs {
   padding: 0.5rem 1.25rem 0;
 }
+
+/* Cloud sync dialog */
+.sync-list {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.sync-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.sync-list li.bad {
+  border-color: var(--danger, #c0392b);
+}
+.sync-list small {
+  display: block;
+}

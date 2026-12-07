@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { all, files, one, run, type Ctx, type User } from '@fs/core';
+import { AppError, all, files, one, requireRole, run, type Ctx, type User } from '@fs/core';
 import type { CloudProvider, RemoteItem } from './provider';
 
 export interface SyncPair {
@@ -239,8 +239,8 @@ export async function syncPair(ctx: Ctx, user: User, pair: SyncPair, remote: Clo
 }
 
 export async function createPair(ctx: Ctx, user: User, input: { provider: string; localNodeId: string; remoteRoot: string; credentials?: string }): Promise<SyncPair> {
-  const node = await files.getNode(ctx, user, input.localNodeId);
-  if (node.type !== 'folder') throw new Error('not_a_folder');
+  const node = await requireRole(ctx, user.id, input.localNodeId, 'editor'); // sync writes into it
+  if (node.type !== 'folder') throw new AppError(400, 'not_a_folder');
   const id = randomUUID();
   await run(ctx.db, 'INSERT INTO sync_pairs(id,user_id,provider,local_node_id,remote_root,credentials,created_at) VALUES (?,?,?,?,?,?,?)', id, user.id, input.provider, input.localNodeId, input.remoteRoot, input.credentials ?? null, Date.now());
   return { id, userId: user.id, localNodeId: input.localNodeId, remoteRoot: input.remoteRoot };

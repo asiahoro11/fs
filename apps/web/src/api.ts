@@ -76,6 +76,32 @@ export interface MailAdminStatus {
   defaults: { port: number };
   available: boolean;
 }
+export interface SyncPairDto {
+  id: string;
+  provider: string;
+  localNodeId: string;
+  localName: string;
+  remoteRoot: string;
+  enabled: boolean;
+  lastRunAt: number | null;
+  lastError: string | null;
+  items: number;
+  running: boolean;
+}
+export interface SyncReportDto {
+  uploaded: number;
+  downloaded: number;
+  conflicts: number;
+  trashedRemote: number;
+  trashedLocal: number;
+  errors: string[];
+  deletionsHeld: boolean;
+}
+export interface GoogleSyncAdmin {
+  configured: boolean;
+  source: 'ui' | 'env' | 'none';
+  redirectUri: string | null;
+}
 export interface HostStatus {
   at: number;
   host: { hostname: string; platform: string; release: string; arch: string; uptimeSec: number; cpuModel: string; cpuCount: number; load: [number, number, number] };
@@ -357,6 +383,14 @@ export const api = {
   addSubgroup: (id: string, groupId: string) => request<{ subgroup: SubgroupDto }>('POST', `/api/groups/${id}/subgroups`, { groupId }),
   removeSubgroup: (id: string, childId: string) => request<void>('DELETE', `/api/groups/${id}/subgroups/${childId}`),
   adminHost: () => request<HostStatus>('GET', '/api/admin/host'),
+  syncState: () => request<{ google: { available: boolean }; pairs: SyncPairDto[] }>('GET', '/api/sync'),
+  syncGoogleConnect: (localNodeId: string, remote: string) => request<{ url: string }>('POST', '/api/sync/google/connect', { localNodeId, remote }),
+  syncRun: (id: string) => request<{ report: SyncReportDto | null }>('POST', `/api/sync/pairs/${id}/run`),
+  syncSetEnabled: (id: string, enabled: boolean) => request<void>('PATCH', `/api/sync/pairs/${id}`, { enabled }),
+  syncRemove: (id: string) => request<void>('DELETE', `/api/sync/pairs/${id}`),
+  adminSyncGoogle: () => request<GoogleSyncAdmin>('GET', '/api/admin/sync/google'),
+  adminSaveSyncGoogle: (clientId: string, clientSecret: string) => request<GoogleSyncAdmin>('PUT', '/api/admin/sync/google', { clientId, clientSecret }),
+  adminResetSyncGoogle: () => request<GoogleSyncAdmin>('DELETE', '/api/admin/sync/google'),
   adminMail: () => request<MailAdminStatus>('GET', '/api/admin/mail'),
   adminSaveMail: (m: { host: string; port: number; user: string; password: string; from: string }) => request<MailAdminStatus>('PUT', '/api/admin/mail', m),
   adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),

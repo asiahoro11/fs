@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fs/auth-sso": "*",
+    "@fs/cloud-sync": "*",
     "@fs/core": "*",
     "@fs/onlyoffice": "*",
     "@fs/storage-s3": "*",

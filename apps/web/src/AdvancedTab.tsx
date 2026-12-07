@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type AuthProviders } from './api';
 import { extraAdvancedSections } from './advancedSections';
 import { useT } from './i18n';
+import { GoogleSyncTab } from './GoogleSyncTab';
 import { MailTab } from './MailTab';
 
 /** Read-only status of the sign-in providers. They are configured on the server (environment / file) for now. */
@@ -39,6 +40,7 @@ export function AdvancedTab() {
   const sections = [
     { id: 'smtp', label: t('adminMail'), Component: MailTab },
     { id: 'sso', label: t('advSignIn'), Component: SignInProviders },
+    { id: 'gsync', label: t('advGoogleSync'), Component: GoogleSyncTab },
     ...extraAdvancedSections(),
   ];
   const [id, setId] = useState(sections[0]!.id);

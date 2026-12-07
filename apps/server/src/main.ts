@@ -8,6 +8,7 @@ import { createApp, createContext, defaultConfig, disabledRateLimits, files, not
 import { createMailer } from './mail';
 import { ssoPluginFromEnv } from '@fs/auth-sso';
 import { officePluginFromEnv } from '@fs/onlyoffice';
+import { syncPlugin } from '@fs/cloud-sync';
 
 const config = defaultConfig({
   dataDir: process.env.FS_DATA_DIR ?? './data',
@@ -68,7 +69,10 @@ const sendMail: MailSender = async (m) => {
 };
 notifyOnApproval(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
 notifyAdminsOfSignup(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
-const app = createApp(ctx, [sso, office].filter((p): p is NonNullable<typeof p> => !!p));
+// Two-way sync with Google Drive. People connect from the sidebar once an administrator has added the OAuth client
+// (Admin > Advanced, or FS_GOOGLE_CLIENT_ID / FS_GOOGLE_CLIENT_SECRET). FS_SYNC_INTERVAL_MIN = minutes between runs (0 = manual only).
+const cloudSync = syncPlugin({ env: process.env, intervalMs: Number(process.env.FS_SYNC_INTERVAL_MIN ?? 5) * 60_000 });
+const app = createApp(ctx, [sso, office, cloudSync].filter((p): p is NonNullable<typeof p> => !!p));
 
 // Discard abandoned resumable uploads (on start, then hourly).
 const sweep = () => uploads.sweepUploads(ctx).catch((err) => console.error('upload sweep failed', err));

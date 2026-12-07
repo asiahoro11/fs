@@ -5,6 +5,7 @@ import { EditorView } from './EditorView';
 import type { Features } from './editors';
 import { FeaturesProvider, useFeatures } from './features';
 import { SecurityDialog } from './Security';
+import { SyncDialog } from './SyncDialog';
 import { GroupsView } from './GroupsView';
 import { RecoveryView } from './RecoveryView';
 import { FolderView, SharedView, TrashView } from './Files';
@@ -14,7 +15,7 @@ import { PublicShare } from './PublicShare';
 import { formatSize } from './format';
 import { navigate, parse, usePath } from './router';
 import { UploadProvider } from './uploads';
-import { Icon, LangSwitch, type IconName } from './ui';
+import { Icon, LangSwitch, useToast, type IconName } from './ui';
 
 export function App() {
   const { t } = useT();
@@ -152,6 +153,18 @@ function useRecoveryCount(enabled: boolean): number {
 function Shell({ user, onLogout, children }: { user: User; onLogout: () => void; children: React.ReactNode }) {
   const { t } = useT();
   const [security, setSecurity] = useState(false);
+  // Google sends the person back to /?sync=<result>: show the sync dialog with the outcome, then tidy the address.
+  const [syncOpen, setSyncOpen] = useState(() => new URLSearchParams(window.location.search).has('sync'));
+  const toast = useToast();
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const r = q.get('sync');
+    if (!r) return;
+    const known = ['connected', 'denied', 'expired', 'error'];
+    toast(t(`syncResult_${known.includes(r) ? r : 'error'}` as 'syncResult_error'), r === 'connected' ? undefined : 'error');
+    q.delete('sync');
+    window.history.replaceState(null, '', `${window.location.pathname}${q.size ? `?${q}` : ''}${window.location.hash}`);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [twoFactor, setTwoFactor] = useState(!!user.twoFactor);
   const features = useFeatures();
   const held = useRecoveryCount(!!features.office);
@@ -194,6 +207,9 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
               <strong>{user.name}</strong>
               <small>{user.email}</small>
             </div>
+            <button type="button" className="icon-btn" aria-label={t('syncMenu')} title={t('syncMenu')} onClick={() => setSyncOpen(true)}>
+              <Icon name="sync" />
+            </button>
             <button type="button" className="icon-btn" aria-label={t('twoFactorMenu')} title={`${t('twoFactorMenu')} · ${t('twoFactorTitle')}: ${twoFactor ? t('twoFactorOn') : t('twoFactorOff')}`} onClick={() => setSecurity(true)}>
               <Icon name="shield" />
             </button>
@@ -204,6 +220,7 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
         </div>
       </aside>
       <main className="content">{children}</main>
+      {syncOpen && <SyncDialog onClose={() => setSyncOpen(false)} />}
       {security && <SecurityDialog user={user} onClose={() => setSecurity(false)} onChanged={() => api.me().then((r) => setTwoFactor(!!r.user.twoFactor)).catch(() => {})} />}
     </div>
   );
