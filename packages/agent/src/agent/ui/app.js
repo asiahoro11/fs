@@ -145,7 +145,7 @@
       h('div', { class: 'mono' }, url),
       fresh ? h('div', null,
         h('p', null, '金鑰（只會顯示這一次，請現在複製）：'),
-        h('div', { class: 'code' }, fresh), copyButton('複製金鑰', fresh),
+        h('div', { class: 'code key' }, fresh), copyButton('複製金鑰', fresh),
         snippets.map(([name, text]) => h('div', null, h('p', null, name + '：'), h('pre', { class: 'mono' }, text), copyButton('複製', text)))) : null,
       h('p', null, '金鑰：'),
       m.tokens.length

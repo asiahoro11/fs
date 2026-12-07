@@ -56,6 +56,7 @@ form.grid { display: grid; gap: 14px; }
 .crumbs button { padding: 2px 8px; }
 .pair { background: var(--code-bg); color: var(--code-text); border-radius: 10px; padding: 14px 16px; margin-top: 12px; }
 .pair .code { font: 600 30px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .12em; }
+.pair .code.key { font-size: 15px; letter-spacing: 0; overflow-wrap: anywhere; }
 .pair p { margin: 6px 0 0; }
 .pair button { margin-top: 8px; background: transparent; color: var(--code-text); border-color: #667085; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--text); color: var(--bg); border-radius: 8px; padding: 8px 14px; max-width: 90vw; z-index: 5; }
