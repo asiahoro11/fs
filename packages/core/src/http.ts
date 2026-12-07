@@ -556,6 +556,12 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     await files.trashNode(ctx, c.get('user'), c.req.param('id'));
     return c.body(null, 204);
   });
+  // Empty the trash ({"all": true}) or delete the chosen items forever ({"ids": [...]}). Anything else is refused, so a stray request cannot wipe it.
+  app.post('/api/trash/purge', async (c) => {
+    const b = await body(c, z.union([z.object({ all: z.literal(true) }), z.object({ ids: z.array(z.string().max(100)).min(1).max(5000) })]));
+    const purged = await files.purgeTrash(ctx, c.get('user'), 'ids' in b ? b.ids : undefined);
+    return c.json({ purged });
+  });
   app.post('/api/nodes/:id/restore', async (c) => c.json({ node: await files.restoreNode(ctx, c.get('user'), c.req.param('id')) }));
   app.delete('/api/nodes/:id/purge', async (c) => {
     await files.purgeNode(ctx, c.get('user'), c.req.param('id'));

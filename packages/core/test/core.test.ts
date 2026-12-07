@@ -763,6 +763,27 @@ describe('storage quota', () => {
     expect((await a.upload(a.rootId, 'c.txt', 'x')).status).toBe(201);
   });
 
+  it('empties the trash, or deletes the chosen items forever; only what is in your own trash', async () => {
+    const a = await signup('trash-a@example.com');
+    const b = await signup('trash-b@example.com');
+    const make = async (c: Client, name: string) => (await (await c.upload(c.rootId, name, name)).json()).node.id as string;
+    const [x, y, z, keep] = [await make(a, 'x.txt'), await make(a, 'y.txt'), await make(a, 'z.txt'), await make(a, 'keep.txt')];
+    const theirs = await make(b, 'theirs.txt');
+    for (const id of [x, y, z]) expect((await a.req('DELETE', `/api/nodes/${id}`)).status).toBe(204);
+    await b.req('DELETE', `/api/nodes/${theirs}`);
+    expect((await a.req('POST', '/api/trash/purge', {})).status).toBe(400); // nothing said: nothing deleted
+    expect((await a.req('POST', '/api/trash/purge', { all: false })).status).toBe(400);
+    expect((await a.req('POST', '/api/trash/purge', { ids: [] })).status).toBe(400);
+    // chosen ones; a live file's id, someone else's trashed id and a made-up id are ignored
+    expect(await a.json('POST', '/api/trash/purge', { ids: [x, keep, theirs, 'nope'] })).toEqual({ purged: 1 });
+    expect((await a.json('GET', '/api/trash')).items.map((n: { id: string }) => n.id).sort()).toEqual([y, z].sort());
+    expect((await b.json('GET', '/api/trash')).items).toHaveLength(1); // untouched
+    expect(await a.json('POST', '/api/trash/purge', { all: true })).toEqual({ purged: 2 });
+    expect((await a.json('GET', '/api/trash')).items).toEqual([]);
+    expect((await a.json('GET', `/api/nodes/${a.rootId}/children`)).children.map((n: { name: string }) => n.name)).toEqual(['keep.txt']);
+    expect(await a.json('POST', '/api/trash/purge', { all: true })).toEqual({ purged: 0 });
+  });
+
   it('is unlimited by default, admin-only to change, and tus rejects an oversize file up front', async () => {
     const admin = await signup('admin2@example.com');
     const a = await signup('q2@example.com');

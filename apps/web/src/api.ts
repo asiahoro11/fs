@@ -385,6 +385,7 @@ export const api = {
   moveToTrash: (id: string) => request<void>('DELETE', `/api/nodes/${id}`),
   restore: (id: string) => request<{ node: NodeDto }>('POST', `/api/nodes/${id}/restore`),
   purge: (id: string) => request<void>('DELETE', `/api/nodes/${id}/purge`),
+  purgeTrash: (what: { all: true } | { ids: string[] }) => request<{ purged: number }>('POST', '/api/trash/purge', what),
 
   versions: (id: string) => request<{ versions: VersionDto[] }>('GET', `/api/nodes/${id}/versions`),
   rollback: (id: string, version: number) =>

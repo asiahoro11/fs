@@ -731,16 +731,51 @@ export function TrashView() {
   const { t, err } = useT();
   const toast = useToast();
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [confirm, setConfirm] = useState<'selected' | 'all' | null>(null);
   const { data, error, reload } = useLoader(() => api.trash(), []);
   useEffect(() => {
     document.title = `${t('trash')} · ${t('appName')}`;
   }, [t]);
+  // Keep only ids still in the trash (after a reload).
+  useEffect(() => {
+    if (data) setSelected((s) => (s.size && [...s].some((x) => !data.items.some((n) => n.id === x)) ? new Set([...s].filter((x) => data.items.some((n) => n.id === x))) : s));
+  }, [data]);
   if (error) return <NotFound />;
+  const picked = (data?.items ?? []).filter((n) => selected.has(n.id));
   return (
     <div className="pane">
       <div className="toolbar">
         <h1>{t('trash')}</h1>
+        {data && data.items.length > 0 && (
+          <button type="button" className="danger" onClick={() => setConfirm('all')}>
+            <Icon name="trash" /> {t('emptyTrashAction')}
+          </button>
+        )}
       </div>
+      {picked.length > 0 && (
+        <div className="bulk-bar" role="toolbar" aria-label={t('selectedCount', { n: picked.length })}>
+          <strong>{t('selectedCount', { n: picked.length })}</strong>
+          <button
+            type="button"
+            onClick={async () => {
+              const r = await runBulk(picked, (n) => api.restore(n.id));
+              if (r.ok) toast(t('restoredMany', { n: r.ok }));
+              if (r.fail) toast(err(r.firstError), 'error');
+              setSelected(new Set());
+              reload();
+            }}
+          >
+            <Icon name="restore" /> {t('restore')}
+          </button>
+          <button type="button" className="danger" onClick={() => setConfirm('selected')}>
+            <Icon name="trash" /> {t('deleteForever')}
+          </button>
+          <button type="button" onClick={() => setSelected(new Set())}>
+            {t('clearSelection')}
+          </button>
+        </div>
+      )}
       {!data ? (
         <p className="muted pad">{t('loading')}</p>
       ) : (
@@ -748,6 +783,17 @@ export function TrashView() {
           items={data.items}
           empty={t('emptyTrash')}
           onOpen={() => {}}
+          selection={{
+            selected,
+            selectable: () => true,
+            toggle: (id) =>
+              setSelected((s) => {
+                const next = new Set(s);
+                if (!next.delete(id)) next.add(id);
+                return next;
+              }),
+            setAll: (on) => setSelected(on ? new Set(data.items.map((n) => n.id)) : new Set()),
+          }}
           actions={(n) => (
             <>
               <IconButton
@@ -769,6 +815,25 @@ export function TrashView() {
         />
       )}
       <Dialogs dialog={dialog} close={() => setDialog(null)} reload={reload} />
+      {confirm && data && (
+        <ConfirmDialog
+          title={t(confirm === 'all' ? 'emptyTrashTitle' : 'purgeManyTitle', { n: confirm === 'all' ? data.items.length : picked.length })}
+          message={t(confirm === 'all' ? 'emptyTrashBody' : 'purgeManyBody', { n: confirm === 'all' ? data.items.length : picked.length })}
+          confirmLabel={t('deleteForever')}
+          danger
+          onClose={() => setConfirm(null)}
+          onConfirm={async () => {
+            try {
+              const r = await api.purgeTrash(confirm === 'all' ? { all: true } : { ids: picked.map((n) => n.id) });
+              toast(t('purgedMany', { n: r.purged }));
+              setSelected(new Set());
+              reload();
+            } catch (e) {
+              toast(err(e), 'error');
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -551,6 +551,21 @@ export async function purgeNode(ctx: Ctx, user: User, nodeId: string): Promise<v
   ctx.events.emit('node.purged', { userId: user.id, nodeId });
 }
 
+/**
+ * Permanently delete several trashed items of the user's own drive at once: the chosen `ids`, or everything in the trash when `ids` is
+ * undefined. Ids that are not in the trash are ignored (nothing else can be deleted through this). Returns how many were deleted.
+ */
+export async function purgeTrash(ctx: Ctx, user: User, ids?: string[]): Promise<number> {
+  const chosen = ids ? new Set(ids) : null;
+  let n = 0;
+  for (const item of await listTrash(ctx, user)) {
+    if (chosen && !chosen.has(item.id)) continue;
+    await purgeNode(ctx, user, item.id);
+    n++;
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------- GC
 
 /**
