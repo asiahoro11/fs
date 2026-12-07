@@ -15,6 +15,22 @@ const client = { clientId: 'cid', clientSecret: 'sec' };
 const drv = (d: ReturnType<typeof fakeDrive>) => new GoogleDriveProvider(client, { refreshToken: 'r0' }, d.fetchFn, 1);
 const body = (s: string | Buffer) => Readable.from([Buffer.from(s)]);
 
+describe('big files', () => {
+  it('goes up piece by piece straight from the stream, and a stream shorter than announced fails', async () => {
+    const d = fakeDrive();
+    const p = drv(d);
+    const folder = await p.mkdir('root', 'F');
+    const big = Buffer.alloc(40 * 1024 * 1024 + 123, 'v'); // 16 MiB pieces: 3 of them
+    const item = await p.upload(folder.id, 'movie.mp4', Readable.from([big.subarray(0, 1000), big.subarray(1000, 20_000_000), big.subarray(20_000_000)]), 'video/mp4', undefined, big.length);
+    expect(d.chunkCalls()).toBe(3);
+    expect(d.files.get(item.id)!.data!.equals(big)).toBe(true);
+    const again = Buffer.alloc(17 * 1024 * 1024, 'w');
+    await p.upload(folder.id, 'movie.mp4', Readable.from([again]), 'video/mp4', item.id, again.length); // a new version of the same file
+    expect(d.files.get(item.id)!.data!.length).toBe(again.length);
+    await expect(p.upload(folder.id, 'cut.mp4', Readable.from([Buffer.alloc(6 * 1024 * 1024)]), 'video/mp4', undefined, 9 * 1024 * 1024)).rejects.toThrow(/changed while/);
+  });
+});
+
 describe('Google OAuth', () => {
   it('builds an offline-access consent URL', () => {
     const u = new URL(googleAuthUrl(client, 'https://fs.example/cb', 'st'));

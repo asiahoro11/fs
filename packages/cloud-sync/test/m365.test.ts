@@ -55,6 +55,11 @@ describe('M365Provider', () => {
     const bigItem = await p.upload('root', 'big.bin', body(big), 'application/octet-stream');
     expect(bigItem.rev).toBe(qx(big));
     expect(g.log.filter((l) => l.startsWith('PUT upload.example.com')).length).toBe(2);
+    const streamedBig = Buffer.alloc(25 * 1024 * 1024 + 7, 'q'); // sent as pieces straight from the stream when the size is known
+    const before = g.log.filter((l) => l.startsWith('PUT upload.example.com')).length;
+    const streamed = await p.upload('root', 'movie.mp4', Readable.from([streamedBig.subarray(0, 5_000_000), streamedBig.subarray(5_000_000)]), 'video/mp4', undefined, streamedBig.length);
+    expect(streamed.rev).toBe(qx(streamedBig));
+    expect(g.log.filter((l) => l.startsWith('PUT upload.example.com')).length - before).toBe(3);
     const bigAgain = Buffer.alloc(5 * 1024 * 1024, 'z');
     expect((await p.upload('root', 'big.bin', body(bigAgain), 'x', bigItem.id)).rev).toBe(qx(bigAgain)); // session on an existing item
 
@@ -64,7 +69,7 @@ describe('M365Provider', () => {
     expect(await p.resolveFolder('')).toBe('root');
     await expect(p.resolveFolder('Work/Missing')).rejects.toBeInstanceOf(M365ApiError);
     await p.trash(made.id);
-    expect((await p.list('root')).map((i) => i.name).sort()).toEqual(['Work', 'big.bin']);
+    expect((await p.list('root')).map((i) => i.name).sort()).toEqual(['Work', 'big.bin', 'movie.mp4']);
   });
 
   it('hands back the rolled refresh token and caches the access token', async () => {

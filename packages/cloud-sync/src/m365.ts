@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { MAX_STREAMED, pieces } from './chunks';
 import type { CloudProvider, RemoteItem } from './provider';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
@@ -9,7 +10,7 @@ const MAX_UPLOAD = 512 * 1024 * 1024;
 /** Simple upload is limited to 4 MB by Graph. */
 const SIMPLE_LIMIT = 4 * 1024 * 1024;
 /** Upload-session chunks must be a multiple of 320 KiB. */
-const CHUNK = 32 * 320 * 1024;
+const CHUNK = 32 * 320 * 1024; // 10 MiB, a multiple of 320 KiB as Graph requires
 const SELECT = 'id,name,folder,file,package,remoteItem,deleted';
 
 export interface M365Client {
@@ -154,15 +155,21 @@ export class M365Provider implements CloudProvider {
     return Readable.fromWeb(res.body as never);
   }
 
-  async upload(parentId: string, name: string, body: Readable, mime: string, existingId?: string): Promise<RemoteItem> {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const c of body) {
-      size += (c as Buffer).length;
-      if (size > MAX_UPLOAD) throw new M365ApiError(413, 'File is too large to sync to OneDrive');
-      chunks.push(c as Buffer);
+  async upload(parentId: string, name: string, body: Readable, mime: string, existingId?: string, knownSize?: number): Promise<RemoteItem> {
+    const streamed = knownSize !== undefined && knownSize > SIMPLE_LIMIT;
+    if (streamed && knownSize > MAX_STREAMED) throw new M365ApiError(413, 'File is too large to sync to OneDrive');
+    let data = Buffer.alloc(0);
+    let size = knownSize ?? 0;
+    if (!streamed) {
+      const chunks: Buffer[] = [];
+      size = 0;
+      for await (const c of body) {
+        size += (c as Buffer).length;
+        if (size > MAX_UPLOAD) throw new M365ApiError(413, 'File is too large to sync to OneDrive');
+        chunks.push(c as Buffer);
+      }
+      data = Buffer.concat(chunks);
     }
-    const data = Buffer.concat(chunks);
     const target = existingId ? `items/${seg(existingId)}` : `items/${seg(parentId)}:/${seg(name)}:`;
     let item: GraphItem;
     if (size <= SIMPLE_LIMIT) {
@@ -181,13 +188,13 @@ export class M365Provider implements CloudProvider {
         })
       ).json()) as { uploadUrl: string };
       let last: Response | undefined;
-      for (let at = 0; at < size; at += CHUNK) {
-        const end = Math.min(at + CHUNK, size);
+      const parts = streamed ? pieces(body, size, CHUNK) : (function* () { for (let at = 0; at < size; at += CHUNK) yield { at, data: data.subarray(at, Math.min(at + CHUNK, size)) }; })();
+      for await (const { at, data: part } of parts) {
         last = await this.call(sess.uploadUrl, {
           auth: false, // the session URL carries its own authorisation
           method: 'PUT',
-          headers: { 'content-length': String(end - at), 'content-range': `bytes ${at}-${end - 1}/${size}` },
-          body: new Uint8Array(data.subarray(at, end)),
+          headers: { 'content-length': String(part.length), 'content-range': `bytes ${at}-${at + part.length - 1}/${size}` },
+          body: new Uint8Array(part),
         });
       }
       item = (await last!.json()) as GraphItem;

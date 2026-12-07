@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { MAX_STREAMED, pieces } from './chunks';
 import type { CloudProvider, RemoteItem } from './provider';
 
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -12,6 +13,8 @@ const FIELDS = 'id,name,mimeType,md5Checksum';
 /** A file is held in memory while it is uploaded; refuse anything larger than this rather than exhaust the server. */
 const MAX_UPLOAD = 512 * 1024 * 1024;
 const MULTIPART_LIMIT = 5 * 1024 * 1024;
+/** A multiple of 256 KiB, as Drive requires. */
+const CHUNK = 16 * 1024 * 1024;
 
 export interface GoogleClient {
   clientId: string;
@@ -93,7 +96,7 @@ export class GoogleDriveProvider implements CloudProvider {
   }
 
   /** One API call: refreshes an expired token once, and retries rate limits / server errors a few times. */
-  private async call(url: string, init: RequestInit & { body?: BodyInit | null } = {}): Promise<Response> {
+  private async call(url: string, init: RequestInit & { body?: BodyInit | null } = {}, accept: number[] = []): Promise<Response> {
     let refreshed = false;
     for (let attempt = 0; ; attempt++) {
       const res = await this.f(url, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${await this.token()}` } });
@@ -106,7 +109,7 @@ export class GoogleDriveProvider implements CloudProvider {
         await sleep(this.retryDelayMs * 2 ** attempt);
         continue;
       }
-      if (!res.ok) throw new GoogleApiError(res.status, `Google Drive ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      if (!res.ok && !accept.includes(res.status)) throw new GoogleApiError(res.status, `Google Drive ${res.status}: ${(await res.text()).slice(0, 200)}`);
       return res;
     }
   }
@@ -142,7 +145,8 @@ export class GoogleDriveProvider implements CloudProvider {
     return Readable.fromWeb(res.body as never);
   }
 
-  async upload(parentId: string, name: string, body: Readable, mime: string, existingId?: string): Promise<RemoteItem> {
+  async upload(parentId: string, name: string, body: Readable, mime: string, existingId?: string, size?: number): Promise<RemoteItem> {
+    if (size !== undefined && size > MULTIPART_LIMIT) return this.uploadStreamed(parentId, name, body, mime, existingId, size);
     const data = await readAll(body);
     const meta = existingId ? { name } : { name, parents: [parentId] };
     const base = existingId ? `${UPLOAD}/files/${encodeURIComponent(existingId)}` : `${UPLOAD}/files`;
@@ -167,6 +171,26 @@ export class GoogleDriveProvider implements CloudProvider {
       res = await this.call(loc, { method: 'PUT', headers: { 'content-type': mime }, body: new Uint8Array(data) });
     }
     return GoogleDriveProvider.item((await res.json()) as { id: string; name: string; mimeType: string; md5Checksum?: string });
+  }
+
+  /** A big file: one resumable session, sent in 16 MB pieces read straight from the stream. */
+  private async uploadStreamed(parentId: string, name: string, body: Readable, mime: string, existingId: string | undefined, size: number): Promise<RemoteItem> {
+    if (size > MAX_STREAMED) throw new GoogleApiError(413, 'File is too large to sync to Google Drive');
+    const meta = existingId ? { name } : { name, parents: [parentId] };
+    const base = existingId ? `${UPLOAD}/files/${encodeURIComponent(existingId)}` : `${UPLOAD}/files`;
+    const start = await this.call(`${base}?uploadType=resumable&fields=${FIELDS}`, {
+      method: existingId ? 'PATCH' : 'POST',
+      headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': mime, 'x-upload-content-length': String(size) },
+      body: JSON.stringify(meta),
+    });
+    const loc = start.headers.get('location');
+    if (!loc) throw new GoogleApiError(502, 'Google Drive gave no upload address');
+    let last: Response | undefined;
+    for await (const { at, data } of pieces(body, size, CHUNK)) {
+      last = await this.call(loc, { method: 'PUT', headers: { 'content-range': `bytes ${at}-${at + data.length - 1}/${size}` }, body: new Uint8Array(data) }, [308]);
+    }
+    if (!last || last.status === 308) throw new GoogleApiError(502, 'Google Drive did not finish the upload');
+    return GoogleDriveProvider.item((await last.json()) as { id: string; name: string; mimeType: string; md5Checksum?: string });
   }
 
   async mkdir(parentId: string, name: string): Promise<RemoteItem> {

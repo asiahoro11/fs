@@ -8,6 +8,7 @@ export interface F { id: string; name: string; mimeType: string; parents: string
 export function fakeDrive(opts: { failFirstWith?: number } = {}) {
   const files = new Map<string, F>();
   const log: string[] = [];
+  const pieces: Buffer[] = [];
   let tokens = 0;
   let injected = false;
   const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
@@ -61,6 +62,13 @@ export function fakeDrive(opts: { failFirstWith?: number } = {}) {
       } else {
         meta = JSON.parse(url.searchParams.get('meta')!);
         data = Buffer.from(init.body as Uint8Array);
+        // Piece by piece: Drive answers 308 until the last piece, then returns the file.
+        const range = /bytes (\d+)-(\d+)\/(\d+)/.exec((init.headers as Record<string, string>)['content-range'] ?? '');
+        if (range) {
+          pieces.push(data);
+          if (Number(range[2]) + 1 < Number(range[3])) return new Response(null, { status: 308 });
+          data = Buffer.concat(pieces.splice(0));
+        }
         const e = url.searchParams.get('e');
         if (e) {
           Object.assign(files.get(e)!, { name: meta.name, data });
@@ -77,6 +85,6 @@ export function fakeDrive(opts: { failFirstWith?: number } = {}) {
     }
     return json({ error: 'not found' }, 404);
   }) as typeof fetch;
-  return { files, log, fetchFn };
+  return { files, log, fetchFn, chunkCalls: () => log.filter((l) => l.startsWith('PUT')).length };
 }
 

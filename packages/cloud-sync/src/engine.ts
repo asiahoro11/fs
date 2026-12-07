@@ -97,7 +97,7 @@ export async function syncPair(ctx: Ctx, user: User, pair: SyncPair, remote: Clo
 
   const toRemote = async (l: Local, parentRemote: string, existingId?: string): Promise<RemoteItem> => {
     const dl = await files.openDownload(ctx, user, l.id);
-    const item = await remote.upload(parentRemote, l.name, dl.open(), l.mime ?? 'application/octet-stream', existingId);
+    const item = await remote.upload(parentRemote, l.name, dl.open(), l.mime ?? 'application/octet-stream', existingId, Number(dl.version.size));
     await save({ local_id: l.id, remote_id: item.id, type: 'file', local_hash: l.hash, remote_rev: item.rev });
     report.uploaded++;
     return item;
