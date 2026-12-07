@@ -183,8 +183,8 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
     { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared', group: 0 },
     { to: '/groups', label: t('groups'), icon: 'group', active: route.page === 'groups', group: 0 },
     { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash', group: 0 },
-    ...(features.sync && syncAllowed ? [{ to: '/sync', label: t('syncNav'), icon: 'sync' as IconName, active: false, action: () => setSyncOpen(true), group: 1 }] : []),
-    ...(features.agent ? [{ to: '/agent', label: t('agentNav'), icon: 'code' as IconName, active: route.page === 'agent', group: 1 }] : []),
+    ...(features.sync && syncAllowed && !user.isAdmin ? [{ to: '/sync', label: t('syncNav'), icon: 'sync' as IconName, active: false, action: () => setSyncOpen(true), group: 1 }] : []),
+    ...(features.agent && !user.isAdmin ? [{ to: '/agent', label: t('agentNav'), icon: 'code' as IconName, active: route.page === 'agent', group: 1 }] : []),
     ...(held > 0 ? [{ to: '/recovery', label: `${t('recovery')} (${held})`, icon: 'alert' as IconName, active: route.page === 'recovery', group: 1 }] : []),
     ...(user.isAdmin ? [{ to: '/admin', label: t('admin'), icon: 'settings' as IconName, active: route.page === 'admin', group: 2 }] : []),
   ];

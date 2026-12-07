@@ -3,10 +3,27 @@ import { extraAdvancedSections } from './advancedSections';
 import { useFeatures } from './features';
 import { useT } from './i18n';
 import { AgentSettings } from './AgentSettings';
+import { AgentView } from './AgentView';
 import { CloudSyncTab } from './CloudSyncTab';
 import { MailTab } from './MailTab';
 import { SsoSettings } from './SsoSettings';
 import { SyncAdminTab } from './SyncAdminTab';
+import { SyncDialog } from './SyncDialog';
+
+/** The administrator's own cloud-sync pairs (everyone else reaches them from the sidebar): a button that opens the same dialog. */
+function MySync() {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="pad">
+      <p className="muted">{t('advMySyncNote')}</p>
+      <button type="button" className="primary" onClick={() => setOpen(true)}>
+        {t('syncNav')}
+      </button>
+      {open && <SyncDialog onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
 
 /** Admin "Advanced" page: server-level settings in one place (outgoing mail, single sign-on, and any section a build registers). */
 export function AdvancedTab() {
@@ -17,7 +34,9 @@ export function AdvancedTab() {
     { id: 'sso', label: t('advSignIn'), Component: SsoSettings },
     { id: 'gsync', label: t('advGoogleSync'), Component: () => <CloudSyncTab provider="google" /> },
     { id: 'msync', label: t('advM365Sync'), Component: () => <CloudSyncTab provider="m365" /> },
+    ...(features.sync ? [{ id: 'mysync', label: t('advMySync'), Component: MySync }] : []),
     ...(features.sync ? [{ id: 'syncall', label: t('advSyncAll'), Component: SyncAdminTab }] : []),
+    ...(features.agent ? [{ id: 'myagent', label: t('advMyAgent'), Component: AgentView }] : []),
     ...(features.agentAdmin ? [{ id: 'agent', label: t('advAgent'), Component: AgentSettings }] : []),
     ...extraAdvancedSections(),
   ];
