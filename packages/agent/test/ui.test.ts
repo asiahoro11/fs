@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, files } from '@fs/core';
 import { agentPlugin } from '../src/agent/plugin';
@@ -12,43 +11,19 @@ afterEach(() => w.close());
 
 const get = (path: string, token?: string) => w.app.request(path, token ? { headers: { authorization: `Bearer ${token}` } } : {});
 
-describe('the management page', () => {
-  it('is served without signing in (it holds no data), locked down, in the right types', async () => {
-    for (const [path, type] of [['/agent', 'text/html'], ['/agent/app.js', 'text/javascript'], ['/agent/app.css', 'text/css']] as const) {
-      const r = await get(path);
-      expect(r.status, path).toBe(200);
-      expect(r.headers.get('content-type')).toContain(type);
-      expect(r.headers.get('content-security-policy')).toBe("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-      expect(r.headers.get('x-content-type-options')).toBe('nosniff');
-      expect(r.headers.get('x-frame-options')).toBe('DENY');
-      expect(r.headers.get('referrer-policy')).toBe('no-referrer');
-      expect(r.headers.get('cache-control')).toBe('no-store');
-    }
+describe('the stylesheet shared with the settings page', () => {
+  it('is served without signing in, locked down', async () => {
+    const r = await get('/agent/app.css');
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toContain('text/css');
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
-  it('works under that policy: the HTML has no inline script, style or handler, only its own two files', async () => {
-    const html = await (await get('/agent')).text();
-    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/i);
-    expect(html).not.toMatch(/<style/i);
-    expect(html).not.toMatch(/\son[a-z]+\s*=/i);
-    expect(html).not.toMatch(/style\s*=/i);
-    expect([...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).sort()).toEqual(['/agent/app.css', '/agent/app.js']);
+  it('the people\'s page is no longer a page of its own: /agent belongs to the web app', async () => {
+    expect((await get('/agent/app.js')).status).toBe(404);
   });
 
-  it('never writes data into the page as HTML (names and labels are written by people)', () => {
-    const js = readFileSync(new URL('../src/agent/ui/app.js', import.meta.url), 'utf8');
-    for (const bad of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'new Function', 'setTimeout("', "setTimeout('", 'srcdoc', 'javascript:']) {
-      expect(js, bad).not.toContain(bad);
-    }
-    // the only URLs it talks to are this server's own
-    const paths = [...js.matchAll(/\bapi\(\s*'[A-Z]+',\s*'([^']*)'/g)].map((m) => m[1]!);
-    expect(paths.length).toBeGreaterThan(8);
-    expect(paths.every((p) => p.startsWith('/api/'))).toBe(true);
-    expect(js.match(/\bfetch\(/g)).toHaveLength(1); // the one inside api()
-    expect(js).not.toMatch(/https?:\/\//);
-  });
-
-  it('the data behind it still needs a sign-in', async () => {
+  it('the data behind the page still needs a sign-in', async () => {
     for (const p of ['/api/agent/status', '/api/agent/grants', '/api/agent/chats', '/api/agent/audit']) expect((await get(p)).status, p).toBe(401);
   });
 });

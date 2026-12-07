@@ -1365,3 +1365,44 @@ button.danger-text {
 .sync-list small {
   display: block;
 }
+
+/* AI assistant page (/agent) */
+.agent { max-width: 960px; margin: 0 auto; padding: 20px 24px 40px; }
+.agent h1 { font-size: 20px; margin: 0 0 12px; }
+.agent .card { background: var(--surface, #fff); border: 1px solid var(--border, #e2e5ea); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+.agent .card h2 { font-size: 16px; margin: 0 0 6px; }
+.agent .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.agent .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #eef1f5; font-size: 12px; }
+.agent .chip.ok { background: #e3f5ea; color: #17663a; }
+.agent .chip.bad { background: #fde8e8; color: #a31d1d; }
+.agent .chip.warn { background: #fff1d6; color: #8a5a00; }
+.agent .table-wrap { overflow-x: auto; }
+.agent table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.agent th { text-align: left; color: var(--muted, #667085); font-weight: 600; padding: 6px 8px; }
+.agent td { padding: 8px; border-top: 1px solid var(--border, #e2e5ea); vertical-align: top; }
+.agent tr.dim { opacity: .6; }
+.agent .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.agent .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.agent .actions.left { justify-content: flex-start; margin-top: 8px; }
+.agent .agent-head { display: flex; align-items: center; gap: 10px; }
+.agent .agent-list { list-style: none; margin: 8px 0; padding: 0; }
+.agent .agent-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border, #e2e5ea); flex-wrap: wrap; }
+.agent .agent-box { background: #111827; color: #f3f4f6; border-radius: 8px; padding: 12px 14px; margin-top: 12px; }
+.agent .agent-box.light { background: #f6f7f9; color: inherit; border: 1px solid var(--border, #e2e5ea); }
+.agent .agent-box pre { background: #1f2937; border-radius: 6px; padding: 8px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.agent .agent-box button { margin-right: 6px; }
+.agent .agent-code { font: 600 28px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .12em; margin: 6px 0; }
+.agent .agent-code.key { font-size: 15px; letter-spacing: 0; overflow-wrap: anywhere; }
+.agent .agent-form .field { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 12px 0; border: 0; padding: 0; min-width: 0; }
+.agent .agent-form .field > span, .agent .agent-form legend { font-weight: 600; font-size: 13px; padding: 0; }
+.agent .agent-form .agent-level { width: 100%; box-sizing: border-box; }
+.agent .agent-form input[type=text], .agent .agent-form input:not([type]) { min-width: 260px; }
+.agent .agent-level { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--border, #e2e5ea); border-radius: 8px; padding: 8px 10px; margin: 6px 0; cursor: pointer; }
+.agent .agent-level.selected { border-color: #2563eb; }
+.agent .agent-level small { display: block; color: var(--muted, #667085); }
+.agent button.danger { background: #fff; color: #b91c1c; border-color: #e7b4b4; }
+.agent button.danger.armed { background: #b91c1c; color: #fff; border-color: #b91c1c; }
+.agent .inline-form { display: flex; gap: 6px; margin: 8px 0; }
+.agent .inline-form input { flex: 1; }
+.agent .agent-box:not(.light) input, .agent .agent-box:not(.light) button:not(.danger) { color: #111827; }
+.agent .agent-box:not(.light) button:disabled { color: #6b7280; }

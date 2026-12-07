@@ -64,15 +64,11 @@ async function grantViews(ctx: Ctx, user: User): Promise<Array<Grant & { folderP
  */
 export function agentPlugin(options: { status?: AgentStatus | (() => AgentStatus); lineWebhook?: LineWebhook } = {}): Plugin {
   const status = (): AgentStatus => (typeof options.status === 'function' ? options.status() : (options.status ?? NO_AGENT));
-  const html = asset('index.html');
-  const js = asset('app.js');
   const css = asset('app.css');
   return {
     name: 'pro-agent',
-    // These carry no secrets (the token is read in the browser and sent to the API), so they sit outside the sign-in check.
+    // The stylesheet of the administrator's settings page carries no secrets, so it sits outside the sign-in check. (The people's page, /agent, is part of the main web app.)
     setupPublic(_ctx, app) {
-      app.get('/agent', (c) => c.body(html, 200, pageHeaders('text/html; charset=utf-8')));
-      app.get('/agent/app.js', (c) => c.body(js, 200, pageHeaders('text/javascript; charset=utf-8')));
       app.get('/agent/app.css', (c) => c.body(css, 200, pageHeaders('text/css; charset=utf-8')));
       // LINE calls this from its servers, so there is no sign-in: the signature on the body is the credential, checked before anything else.
       const hook = options.lineWebhook;
