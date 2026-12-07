@@ -20,6 +20,9 @@ export function MyAiCard() {
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reauth, setReauth] = useState({ password: true, code: false });
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
   const [test, setTest] = useState<{ ok: boolean; error?: string } | null>(null);
 
   useEffect(() => {
@@ -27,6 +30,7 @@ export function MyAiCard() {
       .myAi()
       .then((r) => {
         setMine(r.ai);
+        setReauth(r.reauth);
         if (r.ai) setProvider(r.ai.provider);
       })
       .catch((e) => toast(err(e), 'error'));
@@ -35,6 +39,8 @@ export function MyAiCard() {
   const info = SERVICES.find((s) => s.id === provider)!;
   const sameService = mine?.provider === provider;
   const needKey = !sameService;
+  const proof = { ...(reauth.password ? { password } : {}), ...(reauth.code ? { code: code.trim() } : {}) };
+  const proven = (!reauth.password || !!password) && (!reauth.code || !!code.trim());
   const dirty = !mine || provider !== mine.provider || !!(apiKey.trim() || model.trim() || effort.trim());
 
   return (
@@ -45,7 +51,7 @@ export function MyAiCard() {
         setBusy(true);
         setTest(null);
         try {
-          const body: { provider: string; apiKey?: string; model?: string; effort?: string } = { provider };
+          const body: { provider: string; apiKey?: string; model?: string; effort?: string; password?: string; code?: string } = { provider, ...proof };
           if (apiKey.trim()) body.apiKey = apiKey.trim();
           if (model.trim()) body.model = model.trim();
           if (effort.trim() && provider === 'anthropic') body.effort = effort.trim();
@@ -53,6 +59,8 @@ export function MyAiCard() {
           setApiKey('');
           setModel('');
           setEffort('');
+          setPassword('');
+          setCode('');
           toast(t('myAiSaved'));
         } catch (ex) {
           toast(err(ex), 'error');
@@ -96,6 +104,23 @@ export function MyAiCard() {
           <input value={effort} onChange={(e) => setEffort(e.target.value)} autoCapitalize="off" spellCheck={false} maxLength={10} placeholder={sameService ? mine!.effort : 'medium'} />
         </label>
       )}
+      {(reauth.password || reauth.code) && (
+        <>
+          <p className="muted small">{t('myAiConfirm')}</p>
+          {reauth.password && (
+            <label className="field">
+              <span>{t('myAiPassword')}</span>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={200} />
+            </label>
+          )}
+          {reauth.code && (
+            <label className="field">
+              <span>{t('twoFactorCodeOrRecovery')}</span>
+              <input value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" autoCapitalize="off" spellCheck={false} maxLength={32} />
+            </label>
+          )}
+        </>
+      )}
       {test && <p className={test.ok ? 'muted' : 'form-error'} role="status">{test.ok ? t('myAiTestOk') : test.error}</p>}
       <div className="actions">
         {mine && (
@@ -119,10 +144,12 @@ export function MyAiCard() {
             <button
               type="button"
               className="danger-text"
-              disabled={busy}
+              disabled={busy || !proven}
               onClick={async () => {
                 try {
-                  await api.deleteMyAi();
+                  await api.deleteMyAi(proof);
+                  setPassword('');
+                  setCode('');
                   setMine(null);
                   setTest(null);
                   toast(t('myAiRemoved'));
@@ -135,7 +162,7 @@ export function MyAiCard() {
             </button>
           </>
         )}
-        <button type="submit" className="primary" disabled={busy || !dirty}>
+        <button type="submit" className="primary" disabled={busy || !dirty || !proven}>
           {t('save')}
         </button>
       </div>

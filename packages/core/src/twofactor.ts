@@ -175,6 +175,31 @@ export async function disableTwoFactor(ctx: Ctx, user: User, password: string, c
   await clearTwoFactor(ctx, user.id);
 }
 
+/** What a person must show before something sensitive (like replacing a stored API key): their password, plus a code when two-step is on. */
+export async function reauthNeeds(ctx: Ctx, user: User): Promise<{ password: boolean; code: boolean }> {
+  const row = await getRow(ctx, user);
+  // Accounts that only ever signed in through LDAP / OIDC have no password anyone knows; their identity provider vouches for them.
+  const external = !!(await one(ctx.db, 'SELECT 1 AS x FROM identities WHERE user_id = ?', user.id));
+  return { password: !external, code: !!row.totp_enabled };
+}
+
+/**
+ * Check that the person at the keyboard is the account's owner right now (a stolen session alone is not enough): the password and, when
+ * two-step is on, a valid code. Failures count against the same limit as sign-in, so this cannot be used to guess the password.
+ */
+export async function confirmIdentity(ctx: Ctx, user: User, proof: { password?: string | undefined; code?: string | undefined }): Promise<void> {
+  const row = await getRow(ctx, user);
+  const need = await reauthNeeds(ctx, user);
+  if (!need.password && !need.code) return;
+  checkLoginRate(row.email);
+  const okPassword = !need.password || (!!proof.password && (await verifyPassword(proof.password, row.password_hash)));
+  const okCode = !need.code || (!!proof.code && (await checkSecondFactor(ctx, row, proof.code)));
+  if (!okPassword || !okCode) {
+    recordFailure(row.email);
+    throw new AppError(401, 'reauth_failed', 'Wrong password or code');
+  }
+}
+
 /** Remove the secret and recovery codes (also used by the administrator reset). */
 export async function clearTwoFactor(ctx: Ctx, userId: string): Promise<void> {
   await inTx(ctx, async (ctx) => {

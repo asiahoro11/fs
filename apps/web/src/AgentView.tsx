@@ -14,7 +14,7 @@ const ACTION_KEYS: Record<string, string> = {
   list: 'agAct_list', search: 'agAct_search', read: 'agAct_read', mkdir: 'agAct_mkdir', write: 'agAct_write', move: 'agAct_move',
   'trash.request': 'agAct_trashRequest', 'trash.confirm': 'agAct_trashConfirm', 'trash.cancel': 'agAct_trashCancel',
   'mcp.token.create': 'agAct_keyCreate', 'mcp.token.revoke': 'agAct_keyRevoke', 'grant.create': 'agAct_grantCreate', 'grant.revoke': 'agAct_grantRevoke',
-  'chat.pair': 'agAct_pair', 'chat.unpair': 'agAct_unpair', 'admin.channel.save': 'agAct_chanSave', 'admin.channel.clear': 'agAct_chanClear',
+  'myai.save': 'agAct_myaiSave', 'myai.remove': 'agAct_myaiRemove', 'myai.test': 'agAct_myaiTest', 'chat.pair': 'agAct_pair', 'chat.unpair': 'agAct_unpair', 'admin.channel.save': 'agAct_chanSave', 'admin.channel.clear': 'agAct_chanClear',
 };
 const REFUSALS = ['out_of_scope', 'level_too_low', 'grant_invalid', 'not_text', 'no_pending', 'cannot_trash_grant_root'];
 
