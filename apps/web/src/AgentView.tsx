@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type AgentAudit, type AgentChat, type AgentGrant, type AgentLevel, type AgentPending, type AgentStatus, type McpKey, type NodeDto } from './api';
 import { formatDate } from './format';
 import { useT } from './i18n';
+import { navigate } from './router';
 import { useToast } from './ui';
 
 const LEVELS: AgentLevel[] = ['read', 'write', 'delete'];
@@ -109,7 +110,7 @@ export function AgentView() {
         )}
         {status && !anyBot && (
           <p className="muted small">
-            {t('agNoBot')} <a href="/agent/admin">{t('agSettings')}</a> {t('agNoBot2')}
+            {t('agNoBot')} <a href="/agent/admin" onClick={(e) => (e.preventDefault(), navigate('/agent/admin'))}>{t('agSettings')}</a> {t('agNoBot2')}
           </p>
         )}
       </section>

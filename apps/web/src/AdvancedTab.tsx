@@ -3,6 +3,7 @@ import { api, type AuthProviders } from './api';
 import { extraAdvancedSections } from './advancedSections';
 import { useFeatures } from './features';
 import { useT } from './i18n';
+import { AgentSettings } from './AgentSettings';
 import { CloudSyncTab } from './CloudSyncTab';
 import { MailTab } from './MailTab';
 
@@ -35,24 +36,6 @@ function SignInProviders() {
   );
 }
 
-/** The AI agent's chat apps and model key live on a page of their own: this is the way to it. */
-function AgentLink() {
-  const { t } = useT();
-  return (
-    <div className="admin-mail">
-      <section className="mail-card">
-        <h2>{t('advAgent')}</h2>
-        <p className="muted small">{t('advAgentBody')}</p>
-        <div className="actions left">
-          <a className="button primary" href="/agent/admin">
-            {t('advAgentOpen')}
-          </a>
-        </div>
-      </section>
-    </div>
-  );
-}
-
 /** Admin "Advanced" page: server-level settings in one place (outgoing mail, single sign-on, and any section a build registers). */
 export function AdvancedTab() {
   const { t } = useT();
@@ -62,10 +45,11 @@ export function AdvancedTab() {
     { id: 'sso', label: t('advSignIn'), Component: SignInProviders },
     { id: 'gsync', label: t('advGoogleSync'), Component: () => <CloudSyncTab provider="google" /> },
     { id: 'msync', label: t('advM365Sync'), Component: () => <CloudSyncTab provider="m365" /> },
-    ...(features.agentAdmin ? [{ id: 'agent', label: t('advAgent'), Component: AgentLink }] : []),
+    ...(features.agentAdmin ? [{ id: 'agent', label: t('advAgent'), Component: AgentSettings }] : []),
     ...extraAdvancedSections(),
   ];
-  const [id, setId] = useState(sections[0]!.id);
+  // /agent/admin (the old address of the connection settings) opens this section
+  const [id, setId] = useState(location.pathname.startsWith('/agent/admin') && features.agentAdmin ? 'agent' : sections[0]!.id);
   const cur = sections.find((s) => s.id === id) ?? sections[0]!;
   return (
     <>

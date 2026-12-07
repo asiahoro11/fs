@@ -12,7 +12,7 @@ type Tab = 'users' | 'groups' | 'audit' | 'overview' | 'host' | 'advanced';
 /** Back office for administrators: users, storage quotas, roles, account status, audit trail, maintenance. */
 export function AdminView({ me }: { me: User }) {
   const { t } = useT();
-  const [tab, setTab] = useState<Tab>('users');
+  const [tab, setTab] = useState<Tab>(location.pathname.startsWith('/agent/admin') ? 'advanced' : 'users');
   useEffect(() => {
     document.title = `${t('admin')} · ${t('appName')}`;
   }, [t]);

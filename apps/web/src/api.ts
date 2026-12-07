@@ -82,6 +82,12 @@ export interface AgentGrant { id: string; label: string; level: AgentLevel; root
 export interface AgentChat { channel: string; chatId: string; grantId: string; label: string; createdAt: number }
 export interface AgentAudit { id: string; grantId: string | null; action: string; detail: string | null; outcome: string; at: number }
 export interface AgentPending { id: string; grantId: string; grantLabel: string; summary: string; expiresAt: number }
+export type AgentChannelName = 'telegram' | 'discord' | 'line' | 'ai';
+export interface AgentAdminSettings {
+  channels: Record<AgentChannelName, { configured: boolean; source: 'file' | 'env' | 'none' }>;
+  agentError: string | null;
+  defaults: { model: string; effort: string };
+}
 export interface McpKey { id: string; label: string; createdAt: number; lastUsedAt: number | null; revokedAt: number | null }
 
 export interface SyncPairDto {
@@ -405,6 +411,9 @@ export const api = {
   adminSaveMail: (m: { host: string; port: number; user: string; password: string; from: string }) => request<MailAdminStatus>('PUT', '/api/admin/mail', m),
   adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),
   adminTestMail: (to?: string) => request<void>('POST', '/api/admin/mail/test', to ? { to } : {}),
+  agentAdminSettings: () => request<AgentAdminSettings>('GET', '/api/agent/admin/settings'),
+  agentAdminSave: (name: AgentChannelName, body: Record<string, string>) => request<AgentAdminSettings & { bot?: string }>('PUT', `/api/agent/admin/channels/${name}`, body),
+  agentAdminClear: (name: AgentChannelName) => request<AgentAdminSettings>('DELETE', `/api/agent/admin/channels/${name}`),
   agentStatus: () => request<AgentStatus>('GET', '/api/agent/status'),
   agentGrants: () => request<{ grants: AgentGrant[] }>('GET', '/api/agent/grants'),
   agentCreateGrant: (b: { label: string; level: AgentLevel; nodeId: string; ttlDays: number }) => request<unknown>('POST', '/api/agent/grants', b),

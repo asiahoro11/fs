@@ -1371,11 +1371,11 @@ button.danger-text {
 .agent h1 { font-size: 20px; margin: 0 0 12px; }
 .agent .card { background: var(--surface, #fff); border: 1px solid var(--border, #e2e5ea); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
 .agent .card h2 { font-size: 16px; margin: 0 0 6px; }
-.agent .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-.agent .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #eef1f5; font-size: 12px; }
-.agent .chip.ok { background: #e3f5ea; color: #17663a; }
-.agent .chip.bad { background: #fde8e8; color: #a31d1d; }
-.agent .chip.warn { background: #fff1d6; color: #8a5a00; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.chips .chip, .agent .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #eef1f5; font-size: 12px; }
+.chips .chip.ok, .agent .chip.ok { background: #e3f5ea; color: #17663a; }
+.chips .chip.bad, .agent .chip.bad { background: #fde8e8; color: #a31d1d; }
+.chips .chip.warn, .agent .chip.warn { background: #fff1d6; color: #8a5a00; }
 .agent .table-wrap { overflow-x: auto; }
 .agent table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .agent th { text-align: left; color: var(--muted, #667085); font-weight: 600; padding: 6px 8px; }

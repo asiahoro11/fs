@@ -19,7 +19,7 @@ export function parse(path: string): Route {
   if (seg[0] === 'trash') return { page: 'trash' };
   if (seg[0] === 'groups') return { page: 'groups' };
   if (seg[0] === 'agent' && seg.length === 1) return { page: 'agent' };
-  if (seg[0] === 'admin') return { page: 'admin' };
+  if (seg[0] === 'admin' || (seg[0] === 'agent' && seg[1] === 'admin')) return { page: 'admin' };
   if (seg[0] === 'recovery') return { page: 'recovery' };
   if (seg[0] === 'edit' && seg[1]) return { page: 'edit', id: seg[1] };
   if (seg[0] === 'reset-password') return { page: 'reset' };

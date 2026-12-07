@@ -11,16 +11,9 @@ afterEach(() => w.close());
 
 const get = (path: string, token?: string) => w.app.request(path, token ? { headers: { authorization: `Bearer ${token}` } } : {});
 
-describe('the stylesheet shared with the settings page', () => {
-  it('is served without signing in, locked down', async () => {
-    const r = await get('/agent/app.css');
-    expect(r.status).toBe(200);
-    expect(r.headers.get('content-type')).toContain('text/css');
-    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
-  });
-
-  it('the people\'s page is no longer a page of its own: /agent belongs to the web app', async () => {
-    expect((await get('/agent/app.js')).status).toBe(404);
+describe('the pages', () => {
+  it('are part of the web app: the server serves no page or script of its own under /agent', async () => {
+    for (const p of ['/agent/app.js', '/agent/app.css']) expect((await get(p)).status, p).toBe(404);
   });
 
   it('the data behind the page still needs a sign-in', async () => {

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -56,22 +56,9 @@ describe('who may use it', () => {
     expect(existsSync(env.FS_AGENT_FILE!)).toBe(false);
   });
 
-  it('the page is served locked down, from its own files, and writes no markup from data', async () => {
-    for (const [path, type] of [['/agent/admin', 'text/html'], ['/agent/admin/admin.js', 'text/javascript']] as const) {
-      const r = await call('GET', path, undefined);
-      expect(r.status, path).toBe(200);
-      expect(r.headers.get('content-type')).toContain(type);
-      expect(r.headers.get('content-security-policy')).toContain("default-src 'none'");
-      expect(r.headers.get('x-frame-options')).toBe('DENY');
-    }
-    const html = await (await call('GET', '/agent/admin', undefined)).text();
-    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/i);
-    expect(html).not.toMatch(/\son[a-z]+\s*=|style\s*=|<style/i);
-    expect([...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).sort()).toEqual(['/agent/admin/admin.js', '/agent/app.css']);
-    const js = readFileSync(new URL('../src/admin/ui/admin.js', import.meta.url), 'utf8');
-    for (const bad of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'new Function', 'srcdoc', 'javascript:']) expect(js, bad).not.toContain(bad);
-    expect(js.match(/\bfetch\(/g)).toHaveLength(1);
-    expect(js).not.toMatch(/https?:\/\//);
+  it('has no page of its own any more: /agent/admin belongs to the web app', async () => {
+    expect((await call('GET', '/agent/admin/admin.js', undefined)).status).toBe(404);
+    expect((await call('GET', '/agent/app.css', undefined)).status).toBe(404);
   });
 });
 

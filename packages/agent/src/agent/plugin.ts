@@ -1,9 +1,7 @@
-import { readFileSync } from 'node:fs';
 import { AppError, files, type Ctx, type Plugin, type User } from '@fs/core';
 import { z } from 'zod';
 import { createPairing, listChats, unbindForUser } from './chats';
 import { createGrant, listAudit, listGrants, revokeGrant, type Grant } from './grants';
-import { pageHeaders } from './page';
 
 const GrantBody = z.object({
   label: z.string().max(100),
@@ -45,8 +43,6 @@ async function readLimited(req: Request, max: number): Promise<Buffer | null> {
   return Buffer.concat(chunks);
 }
 
-const asset = (name: string): string => readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8');
-
 /** A grant as the management page shows it: where its folder is, and whether that folder still exists. */
 async function grantViews(ctx: Ctx, user: User): Promise<Array<Grant & { folderPath: string | null }>> {
   const grants = (await listGrants(ctx, user.id)).slice(0, 100);
@@ -64,12 +60,9 @@ async function grantViews(ctx: Ctx, user: User): Promise<Array<Grant & { folderP
  */
 export function agentPlugin(options: { status?: AgentStatus | (() => AgentStatus); lineWebhook?: LineWebhook } = {}): Plugin {
   const status = (): AgentStatus => (typeof options.status === 'function' ? options.status() : (options.status ?? NO_AGENT));
-  const css = asset('app.css');
   return {
     name: 'pro-agent',
-    // The stylesheet of the administrator's settings page carries no secrets, so it sits outside the sign-in check. (The people's page, /agent, is part of the main web app.)
     setupPublic(_ctx, app) {
-      app.get('/agent/app.css', (c) => c.body(css, 200, pageHeaders('text/css; charset=utf-8')));
       // LINE calls this from its servers, so there is no sign-in: the signature on the body is the credential, checked before anything else.
       const hook = options.lineWebhook;
       if (hook) {

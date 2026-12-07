@@ -4,7 +4,7 @@
 一切建立在「授權」之上：它最多只能做授權允許的事，每一步都記在操作紀錄。程式在 `packages/agent`，由 `apps/server` 載入；
 沒有設定任何聊天軟體、也沒有建立金鑰時，它不會連到任何外部服務。
 
-入口：側邊欄「AI 助理」（`/agent`，使用者管理自己的授權、配對碼、外部 AI 金鑰、待確認的刪除）；管理員到「管理 → 進階設定 → AI 助理」（`/agent/admin`）設定機器人 token 與 Claude 金鑰。
+入口：側邊欄「AI 助理」（`/agent`，使用者管理自己的授權、配對碼、外部 AI 金鑰、待確認的刪除）；管理員到「管理 → 進階設定 → AI 助理」（也可直接開 `/agent/admin`）設定機器人 token 與 Claude 金鑰。
 
 **資料表**：`agent_*` 與 `mcp_tokens`（啟動時自動建立）。從 fs_Pro 升上來的資料庫，舊的 `pro_agent_*` 表會就地改名，資料保留。LINE Webhook 網址改為 `/agent/line/webhook`（原本是 `/pro/line/webhook`）。
 
@@ -124,9 +124,9 @@
 - **語音**是 m4a，一樣先轉文字、回顯、再執行。讀取中會顯示 LINE 的「…」載入動畫。
 - 圖片、貼圖、檔案、位置先忽略。
 
-## 連線設定頁（`/agent/admin`，只有管理員）與 Discord
+## 連線設定（管理 → 進階設定 → AI 助理，只有管理員）與 Discord
 
-在主網站以管理員登入後開 **`/agent/admin`**（主網站「管理 → 進階設定 → AI 助理」與 AI 助理管理頁的連結都會到這裡）。頁面設定 **Telegram、Discord、LINE 的 token，以及 Claude 的 API 金鑰／模型／強度**。儲存前會先向該服務驗證 token（錯的不會被存下），儲存後機器人立刻重啟。
+在主網站以管理員登入，到「管理 → 進階設定 → AI 助理」（網址 `/agent/admin` 會直接開到這裡）。這裡設定 **Telegram、Discord、LINE 的 token，以及 Claude 的 API 金鑰／模型／強度**。儲存前會先向該服務驗證 token（錯的不會被存下），儲存後機器人立刻重啟。
 
 **郵件（SMTP）、Google Drive／OneDrive 同步**用 core 自己的頁面：管理 → 進階設定。兩者共用同一個可熱更新的寄信器（`ctx.mailControl`）。
 

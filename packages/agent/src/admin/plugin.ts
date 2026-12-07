@@ -1,12 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { AppError, type Plugin } from '@fs/core';
 import { z } from 'zod';
 import { audit } from '../agent/grants';
-import { pageHeaders } from '../agent/page';
 import { CHANNEL_NAMES, channelStates, saveChannel, verify, type ChannelName } from './channels';
 import { isLineSafe } from './privatefile';
-
-const asset = (name: string): string => readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8');
 
 const line = (max: number) => z.string().min(1).max(max).refine(isLineSafe, 'no control characters');
 const token = line(300).refine((v) => !/\s/.test(v), 'no spaces');
@@ -32,22 +28,15 @@ export interface AdminOptions {
 }
 
 /**
- * The administrator's connection settings (/agent/admin): the chat apps (Telegram, Discord, LINE) and the AI. Outgoing mail is core's own page (Admin > Advanced). Every route needs an administrator.
+ * The administrator's connection settings (shown in the web app at Admin > Advanced > AI assistant, also reachable as /agent/admin): the chat apps (Telegram, Discord, LINE) and the AI. Outgoing mail is core's own page (Admin > Advanced). Every route needs an administrator.
  *
  * Nothing stored is ever sent back. The page learns only "set / not set" and where it comes from, so it cannot show (or leak) a password
  * or token, and every save replaces the whole group with what was just typed.
  */
 export function adminPlugin(options: AdminOptions): Plugin {
   const { env } = options;
-  const html = asset('index.html');
-  const js = asset('admin.js');
-
   return {
     name: 'pro-admin',
-    setupPublic(_ctx, app) {
-      app.get('/agent/admin', (c) => c.body(html, 200, pageHeaders('text/html; charset=utf-8')));
-      app.get('/agent/admin/admin.js', (c) => c.body(js, 200, pageHeaders('text/javascript; charset=utf-8')));
-    },
     setup(ctx, app) {
       ctx.features.agentAdmin = true;
       const adminOnly = (c: { get(k: 'user'): import('@fs/core').User }) => {
