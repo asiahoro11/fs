@@ -26,6 +26,17 @@ export interface VoiceInput {
   fetch(maxBytes: number): Promise<Buffer>;
 }
 
+/** A photo or file the person sent. */
+export interface FileInput {
+  /** The name the app gave it; photos have none, so a dated one is made. */
+  name: string;
+  mime: string;
+  /** What the person wrote with it (their own words, so it counts as an instruction). */
+  caption?: string | undefined;
+  /** Download it, refusing anything over `maxBytes`. Only called for a paired chat that is allowed to talk. */
+  fetch(maxBytes: number): Promise<Buffer>;
+}
+
 export interface ButtonResult {
   /** A short note shown by apps that have one (Telegram's toast). */
   toast: string;
@@ -37,11 +48,14 @@ export interface ButtonResult {
 
 /** Telegram and LINE both allow downloads far above this; a 2-minute voice note is well under 1 MB. */
 export const MAX_VOICE_BYTES = 5 * 1024 * 1024;
+/** The most a chat may drop into the inbox in one file (Telegram's own bot download limit is 20 MB). */
+export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 /** Charged to the chat's daily limit per second of audio (the speech service bills by time, and this stops voice being a free loophole). */
 export const UNITS_PER_VOICE_SECOND = 200;
 
 const HELP = `這是你的檔案助理 / your file assistant.
 直接用文字描述要做的事，例如「列出資料夾」「找名稱含 invoice 的檔案」「把 notes.txt 的內容念給我」。
+傳照片或檔案給我會先存進資料夾的 inbox；再說「幫我整理成 Word 和 PDF」就會做成文件。
 /reset  清除目前對話
 /unpair 解除這個聊天室與檔案伺服器的連結
 刪除一定會先問你，按下按鈕才會執行。`;
@@ -194,6 +208,37 @@ export function createChatCore(opts: ChatCoreOptions) {
       if (!heard) return sink.say('沒聽清楚，請再說一次。\nI did not catch that; please try again.');
       await sink.say(`🎤 「${heard}」`);
       return ask(chatId, grantId, `[Voice message, transcribed automatically; it may contain recognition errors] ${heard}`, sink);
+    },
+
+    /**
+     * A photo or file: keep the original in the folder's "inbox". With a caption (the person's own words) it is then worked on at
+     * once; without one the bot just confirms, and the next message says what to do (the assistant finds the file in the inbox).
+     * Nothing is downloaded for a chat that is not paired, and the original is never changed afterwards.
+     */
+    async file(chatId: string, file: FileInput, sink: Sink): Promise<void> {
+      const grantId = await boundGrant(ctx, channel, chatId);
+      if (!grantId) return hint(chatId, sink);
+      // Saving is cheap, so an album of photos is fine; the model is only called for one caption and counts as a request.
+      const times = within(recent.get(chatId), 60_000);
+      recent.set(chatId, times);
+      if (times.length >= perMinute * 4) return sink.say('檔案太頻繁，請稍等一下。\nSlow down a little.');
+      times.push(now());
+      let saved;
+      try {
+        saved = await tools.receive(grantId, file.name, file.mime, await file.fetch(MAX_FILE_BYTES));
+      } catch (err) {
+        if (err instanceof AppError && err.code === 'level_too_low') return sink.say('這個授權只能讀取，不能存入檔案。請在網頁建立「讀寫」授權。\nThis access is read-only, so it cannot keep files. Create a read-and-write access in the web app.');
+        if (err instanceof AppError && err.code === 'too_large') return sink.say(`檔案太大（上限 ${MAX_FILE_BYTES / 1048576} MB）。\nThat file is too large (limit ${MAX_FILE_BYTES / 1048576} MB).`);
+        if (err instanceof AppError && (err.code === 'grant_invalid' || err.code === 'account_unavailable')) return sink.say('這個授權已被撤銷、已過期，或帳號已停用。\nThis access was revoked or has expired, or the account is disabled.');
+        if (err instanceof AppError) return sink.say(`${err.code}: ${err.message}`);
+        console.error('[agent] file failed:', (err as Error).message);
+        return sink.say('檔案處理失敗，請再試一次。\nI could not save that file; try again.');
+      }
+      const caption = file.caption?.trim();
+      if (!caption) return sink.say(`📥 已存到 inbox：${saved.name}\n接著告訴我要怎麼處理，例如「整理成 Word 和 PDF」。\nSaved to the inbox. Tell me what to do with it.`);
+      if (!(await allow(chatId, sink))) return;
+      const info = JSON.stringify({ file_id: saved.id, name: saved.name, mime: saved.mime, size: saved.size, inbox_folder_id: saved.inboxId });
+      return ask(chatId, grantId, `[The person just sent a file; it is saved in the inbox: ${info}. Their other recent files are in the same folder.] ${caption}`, sink);
     },
 
     /**

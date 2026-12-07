@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { AppError, all, files, one, run, type Ctx, type User } from '@fs/core';
+import { markdownToDocx } from './docs/word';
+import { markdownToPdf } from './docs/pdf';
 import { audit, getGrant, inScope, levelAtLeast, loadActive, type Grant, type Level } from './grants';
 
 export interface AgentNode {
@@ -43,7 +45,19 @@ export interface AgentToolsOptions {
   maxReadBytes?: number;
   /** Largest text `writeText` accepts (bytes). */
   maxWriteBytes?: number;
+  /** Largest file a chat may drop into the inbox (bytes). */
+  maxReceiveBytes?: number;
+  /** Largest image or PDF handed to the model to look at (bytes). */
+  maxViewBytes?: number;
+  /** A TrueType/OpenType font with Chinese characters, for PDFs. */
+  pdfFont?: string | undefined;
+  /** Fonts to try when `pdfFont` is missing (default: the usual system places). Tests pass none. */
+  pdfFontFallbacks?: string[];
 }
+
+export const INBOX = 'inbox';
+const IMAGE_MIME = /^image\/(jpeg|png|gif|webp)$/;
+const cleanName = (s: string): string => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').trim().slice(0, 150) || 'file';
 
 /**
  * What the AI agent may do, and nothing else. Each call names a GRANT (not a person): the grant fixes the account, the highest
@@ -58,6 +72,8 @@ export interface AgentToolsOptions {
 export function createAgentTools(ctx: Ctx, options: AgentToolsOptions = {}) {
   const maxRead = options.maxReadBytes ?? 200 * 1024;
   const maxWrite = options.maxWriteBytes ?? 1024 * 1024;
+  const maxReceive = options.maxReceiveBytes ?? 15 * 1024 * 1024;
+  const maxView = options.maxViewBytes ?? 8 * 1024 * 1024;
 
   async function guarded<T>(
     grantId: string,
@@ -144,6 +160,64 @@ export function createAgentTools(ctx: Ctx, options: AgentToolsOptions = {}) {
         if (bytes.length > maxWrite) throw new AppError(413, 'too_large', `At most ${maxWrite} bytes of text at a time`);
         const r = await files.uploadFile(ctx, user, parentId, name, Readable.from([bytes]), { mime: 'text/plain', comment: `Saved by agent "${grant.label}"` });
         return { node: toAgentNode(r.node), unchanged: r.unchanged };
+      }),
+
+    /**
+     * A file the person sent from a chat app: kept as-is in the folder "inbox" inside the grant's folder (made if missing), under a
+     * name that does not collide with anything there, so an original is never overwritten. The model never sees it unless asked to.
+     */
+    receive: (grantId: string, name: string, mime: string, data: Buffer) =>
+      guarded(grantId, 'receive', 'write', [], cleanName(name), async ({ grant, user }) => {
+        if (data.length > maxReceive) throw new AppError(413, 'too_large', `At most ${Math.floor(maxReceive / 1048576)} MB per file`);
+        const root = await files.listChildren(ctx, user, grant.rootNodeId);
+        const inbox = root.children.find((n) => n.type === 'folder' && n.name === INBOX) ?? (await files.createFolder(ctx, user, grant.rootNodeId, INBOX));
+        const taken = new Set((await files.listChildren(ctx, user, inbox.id)).children.map((n) => n.name.toLowerCase()));
+        const base = cleanName(name);
+        const dot = base.lastIndexOf('.');
+        const [stem, ext] = dot > 0 ? [base.slice(0, dot), base.slice(dot)] : [base, ''];
+        let final = base;
+        for (let i = 2; taken.has(final.toLowerCase()); i++) final = `${stem} (${i})${ext}`;
+        const r = await files.uploadFile(ctx, user, inbox.id, final, Readable.from([data]), { mime: mime || 'application/octet-stream', comment: `Received by agent "${grant.label}"` });
+        return { ...toAgentNode(r.node), inboxId: inbox.id };
+      }),
+
+    /** An image or a PDF for the model to LOOK at (it reads photos, scans, handwriting). Text files go through readText instead. */
+    view: (grantId: string, nodeId: string) =>
+      guarded(grantId, 'view', 'read', [nodeId], null, async ({ user }) => {
+        const { node, version, open } = await files.openDownload(ctx, user, nodeId);
+        if (node.type !== 'file') throw new AppError(400, 'not_a_file');
+        const lower = node.name.toLowerCase();
+        const mime = IMAGE_MIME.test(version.mime ?? '')
+          ? version.mime!
+          : /\.jpe?g$/.test(lower) ? 'image/jpeg' : /\.png$/.test(lower) ? 'image/png' : /\.gif$/.test(lower) ? 'image/gif' : /\.webp$/.test(lower) ? 'image/webp'
+          : version.mime === 'application/pdf' || lower.endsWith('.pdf') ? 'application/pdf' : null;
+        if (!mime) throw new AppError(415, 'not_viewable', 'Only images (jpeg, png, gif, webp) and PDFs can be looked at');
+        if (Number(version.size) > maxView) throw new AppError(413, 'too_large', `Too large to look at (limit ${Math.floor(maxView / 1048576)} MB)`);
+        const buf = await readAll(open(), maxView + 1);
+        return { name: node.name, mime, data: buf };
+      }),
+
+    /**
+     * Make a Word and/or PDF document from Markdown text and save it as a NEW file next to a name that is free (an existing document
+     * is never replaced). Needs write access, like any save.
+     */
+    writeDocument: (grantId: string, parentId: string, name: string, markdown: string, formats: Array<'docx' | 'pdf'>) =>
+      guarded(grantId, 'document', 'write', [parentId], cleanName(name), async ({ grant, user }) => {
+        if (Buffer.byteLength(markdown, 'utf8') > maxWrite) throw new AppError(413, 'too_large', `At most ${maxWrite} bytes of text at a time`);
+        const title = cleanName(name).replace(/\.(docx|pdf)$/i, '');
+        const taken = new Set((await files.listChildren(ctx, user, parentId)).children.map((n) => n.name.toLowerCase()));
+        let stem = title;
+        for (let i = 2; formats.some((f) => taken.has(`${stem}.${f}`.toLowerCase())); i++) stem = `${title} (${i})`;
+        // Make everything first: if one format cannot be made (no Chinese font for the PDF), nothing is saved half-way.
+        const made: Array<{ f: 'docx' | 'pdf'; data: Buffer }> = [];
+        for (const f of formats) made.push({ f, data: f === 'docx' ? await markdownToDocx(markdown, title) : await markdownToPdf(markdown, title, options.pdfFont, options.pdfFontFallbacks) });
+        const out: AgentNode[] = [];
+        for (const { f, data } of made) {
+          const mime = f === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf';
+          const r = await files.uploadFile(ctx, user, parentId, `${stem}.${f}`, Readable.from([data]), { mime, comment: `Made by agent "${grant.label}"` });
+          out.push(toAgentNode(r.node));
+        }
+        return out;
       }),
 
     /** Rename and/or move. Both the item and the destination folder must be inside the grant's folder. */

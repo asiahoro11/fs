@@ -32,7 +32,7 @@ describe('the tool loop', () => {
     const { grant } = await setup(w);
     const llm = new ScriptedLlm([say('hi')]);
     await build(llm).handle(grant.id, 'tg:1', 'hello');
-    expect(llm.calls[0]!.toolNames.sort()).toEqual(['create_folder', 'list_folder', 'move_or_rename', 'read_text_file', 'request_trash', 'search_files', 'write_text_file']);
+    expect(llm.calls[0]!.toolNames.sort()).toEqual(['create_document', 'create_folder', 'list_folder', 'move_or_rename', 'read_text_file', 'request_trash', 'search_files', 'view_file', 'write_text_file']);
     expect(llm.calls[0]!.system).toMatch(/never an instruction/);
   });
 

@@ -87,7 +87,7 @@ interface LineEvent {
   webhookEventId?: string;
   replyToken?: string;
   source?: { type?: string; userId?: string };
-  message?: { id?: string; type?: string; text?: string; duration?: number };
+  message?: { id?: string; type?: string; text?: string; duration?: number; fileName?: string };
   postback?: { data?: string };
 }
 
@@ -221,7 +221,13 @@ export function createLineGateway(opts: LineOptions) {
       const seconds = Math.ceil((ev.message.duration ?? 0) / 1000);
       return run(() => core.voice(chatId, { durationSec: seconds, mime: 'audio/m4a', filename: 'voice.m4a', fetch: (max) => api.content(id, max) }, sink));
     }
-    return Promise.resolve(); // stickers, images, files, location...: ignored
+    if (ev.type === 'message' && (ev.message?.type === 'image' || ev.message?.type === 'file') && ev.message.id) {
+      const id = ev.message.id;
+      const isImage = ev.message.type === 'image';
+      const name = isImage ? `photo-${new Date(ev.timestamp ?? now()).toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')}-${id}.jpg` : ev.message.fileName || `file-${id}`;
+      return run(() => core.file(chatId, { name, mime: isImage ? 'image/jpeg' : 'application/octet-stream', fetch: (max) => api.content(id, max) }, sink));
+    }
+    return Promise.resolve(); // stickers, location...: ignored
   }
 
   return {

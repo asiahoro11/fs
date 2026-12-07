@@ -110,8 +110,11 @@ describe('which events are served', () => {
     await send(text('U1', 'hi', { mode: 'standby' }));
     await send(text('U1', 'hi', { timestamp: clock - 10 * 60_000 }));
     expect(api.replies).toHaveLength(0);
-    await send({ type: 'message', ...base('U1'), message: { id: 's1', type: 'sticker' } }, { type: 'message', ...base('U1'), message: { id: 'i1', type: 'image' } });
-    expect(api.replies).toHaveLength(0); // stickers and images are ignored
+    await send({ type: 'message', ...base('U1'), message: { id: 's1', type: 'sticker' } });
+    expect(api.replies).toHaveLength(0); // stickers are ignored
+    await send({ type: 'message', ...base('U1'), message: { id: 'i1', type: 'image' } });
+    expect(api.replies).toHaveLength(1); // a stranger's photo only gets the how-to-link hint (and is not downloaded)
+    api.replies.length = 0;
   });
 
   it('an event LINE delivers twice is acted on once (it would otherwise cost two model calls and could repeat an action)', async () => {

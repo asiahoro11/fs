@@ -8,7 +8,7 @@ import type { AgentTools } from './tools';
 
 export interface TgUpdate {
   update_id: number;
-  message?: { message_id: number; date: number; text?: string; voice?: { file_id: string; duration: number; mime_type?: string; file_size?: number }; chat: { id: number; type: string } };
+  message?: { message_id: number; date: number; text?: string; voice?: { file_id: string; duration: number; mime_type?: string; file_size?: number }; caption?: string; photo?: Array<{ file_id: string; width: number; height: number; file_size?: number }>; document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number }; chat: { id: number; type: string } };
   callback_query?: { id: string; data?: string; message?: { message_id: number; chat: { id: number; type: string } } };
 }
 export type { Button } from './chat';
@@ -19,7 +19,7 @@ export interface TelegramApi {
   answerCallback(callbackId: string, text?: string): Promise<void>;
   clearButtons(chatId: string, messageId: number): Promise<void>;
   typing(chatId: string): Promise<void>;
-  /** A voice message's bytes (Telegram: getFile, then download). Refuses anything over `maxBytes`. */
+  /** A voice message's, photo's or file's bytes (Telegram: getFile, then download). Refuses anything over `maxBytes`. */
   downloadVoice(fileId: string, maxBytes: number): Promise<Buffer>;
 }
 
@@ -168,6 +168,18 @@ export function createGateway(opts: GatewayOptions) {
         return core.serial(chatId, () =>
           core.voice(chatId, { durationSec: v.duration, mime: v.mime_type ?? 'audio/ogg', filename: 'voice.ogg', fetch: (max) => api.downloadVoice(v.file_id, max) }, sinkFor(chatId)),
         );
+      }
+      if ((msg?.photo?.length || msg?.document) && msg.chat.type === 'private') {
+        if (now() / 1000 - msg.date > maxAgeSec) return Promise.resolve();
+        const chatId = String(msg.chat.id);
+        const m = msg;
+        // A photo comes in several sizes; the last is the largest. Telegram recompresses photos to jpeg and gives them no name.
+        const best = m.photo?.length ? m.photo[m.photo.length - 1]! : undefined;
+        const stamp = new Date(m.date * 1000).toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
+        const file = best
+          ? { id: best.file_id, name: `photo-${stamp}-${m.message_id}.jpg`, mime: 'image/jpeg' }
+          : { id: m.document!.file_id, name: m.document!.file_name ?? `file-${stamp}-${m.message_id}`, mime: m.document!.mime_type ?? 'application/octet-stream' };
+        return core.serial(chatId, () => core.file(chatId, { name: file.name, mime: file.mime, caption: m.caption, fetch: (max) => api.downloadVoice(file.id, max) }, sinkFor(chatId)));
       }
       if (msg?.text && msg.chat.type === 'private') {
         if (now() / 1000 - msg.date > maxAgeSec) return Promise.resolve();

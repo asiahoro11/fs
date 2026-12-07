@@ -121,7 +121,7 @@ export interface DcMessage {
   timestamp: string;
   type?: number;
   author: { id: string; bot?: boolean };
-  attachments?: Array<{ url: string; content_type?: string; duration_secs?: number; size?: number }>;
+  attachments?: Array<{ url: string; filename?: string; content_type?: string; duration_secs?: number; size?: number }>;
 }
 export interface DcInteraction {
   id: string;
@@ -212,6 +212,11 @@ export function createDiscordGateway(opts: DiscordOptions) {
         return core.serial(chatId, () =>
           core.voice(chatId, { durationSec: audio.duration_secs!, mime: audio.content_type!.split(';')[0]!, filename: 'voice.ogg', fetch: (max) => api.download(audio.url, max) }, sink),
         );
+      }
+      const att = m.attachments?.find((a) => a.url && !a.content_type?.startsWith('audio/'));
+      if (att) {
+        const name = att.filename || `file-${m.id ?? Date.now()}`;
+        return core.serial(chatId, () => core.file(chatId, { name, mime: att.content_type?.split(';')[0] ?? 'application/octet-stream', caption: m.content, fetch: (max) => api.download(att.url, max) }, sink));
       }
       const text = m.content.trim().replace(/^[!！]/, '/');
       if (!text) return Promise.resolve();

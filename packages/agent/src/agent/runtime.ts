@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { Ctx } from '@fs/core';
 import { effectiveAgentEnv } from '../admin/channels';
 import { chatsOf } from './notices';
@@ -41,7 +42,7 @@ export function createAgentRuntime(opts: { ctx: Ctx; env: Record<string, string 
     }
     if (!cfg) return;
     const { ctx } = opts;
-    const tools = createAgentTools(ctx, { maxReadBytes: 20 * 1024 });
+    const tools = createAgentTools(ctx, { maxReadBytes: 20 * 1024, pdfFont: process.env.FS_PDF_FONT || join(ctx.config.dataDir, 'fonts', 'NotoSansTC.ttf') });
     const assistant = createAssistant({
       ctx,
       tools,
