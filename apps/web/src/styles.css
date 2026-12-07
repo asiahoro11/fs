@@ -1154,3 +1154,184 @@ button.danger-text {
   border: 1px solid var(--border);
   font-size: 0.9rem;
 }
+
+/* ------------------------------------------------------------ mail settings */
+.admin-mail {
+  display: grid;
+  gap: 1rem;
+  max-width: 48rem;
+  padding: 0.25rem 1.25rem 2rem;
+}
+.mail-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+}
+.mail-card > h2 {
+  margin: 0 0 0.15rem;
+  font-size: 1rem;
+}
+.mail-card > .muted {
+  margin: 0 0 0.75rem;
+}
+.mail-hero {
+  display: flex;
+  gap: 0.9rem;
+  align-items: flex-start;
+  border-left: 4px solid var(--muted);
+}
+.mail-hero.on {
+  border-left-color: var(--ok);
+}
+.mail-hero.broken {
+  border-left-color: var(--danger);
+  background: var(--danger-soft);
+}
+.mail-dot {
+  flex: none;
+  width: 0.85rem;
+  height: 0.85rem;
+  margin-top: 0.35rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.mail-hero.on .mail-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 22%, transparent);
+}
+.mail-hero.broken .mail-dot {
+  background: var(--danger);
+}
+.mail-hero strong {
+  font-size: 1.05rem;
+}
+.mail-hero p {
+  margin: 0.2rem 0 0;
+}
+.mail-prio {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.mail-prio li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.mail-prio li.current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.mail-prio .n {
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 0.75rem;
+}
+.mail-prio li.current .n {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.mail-prio .badge {
+  margin-left: auto;
+}
+.mail-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.mail-presets button {
+  border-radius: 99px;
+  padding: 0.3rem 0.85rem;
+  font-size: 0.85rem;
+}
+.mail-presets button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mail-form fieldset {
+  border: 0;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  min-width: 0;
+}
+.mail-form legend {
+  padding: 0;
+  margin-bottom: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mail-row {
+  display: grid;
+  grid-template-columns: 1fr 9rem;
+  gap: 0.75rem;
+}
+.mail-row.even {
+  grid-template-columns: 1fr 1fr;
+}
+.mail-seg {
+  display: flex;
+  gap: 0.3rem;
+  margin-top: 0.2rem;
+}
+.mail-seg button {
+  padding: 0.15rem 0.6rem;
+  font-size: 0.8rem;
+  border-radius: 99px;
+}
+.mail-seg button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mail-pw {
+  display: flex;
+  gap: 0.4rem;
+}
+.mail-pw input {
+  flex: 1;
+  min-width: 0;
+}
+.mail-preview {
+  margin: 0 0 0.9rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.mail-card.danger-zone {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.mail-card.danger-zone h2,
+.mail-card.danger-zone p {
+  margin: 0;
+}
+@media (max-width: 560px) {
+  .mail-row,
+  .mail-row.even {
+    grid-template-columns: 1fr;
+  }
+}
