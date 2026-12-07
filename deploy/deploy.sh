@@ -8,7 +8,8 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-TARGET="${1:-${FS_DEPLOY_TARGET:-ubuntu@10.100.100.77}}"
+TARGET="${1:-${FS_DEPLOY_TARGET:-}}"
+[ -n "$TARGET" ] || { echo "usage: deploy.sh user@host [--force]   (or set FS_DEPLOY_TARGET=user@host)" >&2; exit 2; }
 [ "$TARGET" = --force ] && { echo "give the target first: deploy.sh user@host --force" >&2; exit 2; }
 FORCE=0; [ "${2:-}" = --force ] && FORCE=1
 APP_DIR="${FS_DEPLOY_DIR:-fs-app}"          # relative to the remote home

@@ -14,7 +14,7 @@ systemctl --user start fs
 **Every release, from your machine:**
 
 ```bash
-deploy/deploy.sh ubuntu@10.100.100.77              # needs a clean git tree; runs typecheck + tests + build, uploads, restarts
+deploy/deploy.sh ubuntu@your-server                 # needs a clean git tree; runs typecheck + tests + build, uploads, restarts
 ```
 
 It uploads exactly the files git tracks plus the built web UI (never data, `node_modules` or secrets), runs `npm ci` only when
