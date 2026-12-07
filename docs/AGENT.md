@@ -4,7 +4,7 @@
 一切建立在「授權」之上：它最多只能做授權允許的事，每一步都記在操作紀錄。程式在 `packages/agent`，由 `apps/server` 載入；
 沒有設定任何聊天軟體、也沒有建立金鑰時，它不會連到任何外部服務。
 
-入口：側邊欄「AI 助理」（`/agent`，使用者管理自己的授權、配對碼、外部 AI 金鑰、待確認的刪除）；管理員到「管理 → 進階設定 → AI 助理」（也可直接開 `/agent/admin`）設定機器人 token 與 Claude 金鑰。
+入口：側邊欄「AI 助理」（`/agent`，管理員改從「管理後台 → 進階設定 → 我的 AI 助理」進入）分兩個分頁：**AI 模型**（聊天軟體狀態、我自己的 AI 帳號）與**資料夾授權**（授權、配對碼、已連結的聊天室、外部 AI 金鑰、待確認的刪除、操作紀錄）。管理員到「管理後台 → 進階設定 → AI 助理設定」（也可直接開 `/agent/admin`）設定機器人 token 與伺服器共用的 AI 金鑰。
 
 **資料表**：`agent_*` 與 `mcp_tokens`（啟動時自動建立）。從 fs_Pro 升上來的資料庫，舊的 `pro_agent_*` 表會就地改名，資料保留。LINE Webhook 網址改為 `/agent/line/webhook`（原本是 `/pro/line/webhook`）。
 
@@ -41,7 +41,7 @@
 |---|---|
 | `FS_AGENT_TELEGRAM_TOKEN` / `_FILE` | 向 @BotFather 建立機器人取得。Telegram、Discord、LINE 至少設一個，agent 才會啟動（可同時開） |
 | `FS_AGENT_DISCORD_TOKEN` / `_FILE` | Discord Bot token，見下方「Discord」 |
-| `FS_AGENT_FILE` | 網頁（/agent/admin）儲存的聊天軟體與 AI 設定檔，預設 `~/.fs-agent`；檔案裡的值蓋過同名環境變數 |
+| `FS_AGENT_FILE` | 網頁（進階設定 → AI 助理設定）儲存的聊天軟體與 AI 設定檔，預設 `~/.fs-agent`；檔案裡的值蓋過同名環境變數 |
 | `FS_AGENT_LINE_CHANNEL_SECRET` / `_FILE`、`FS_AGENT_LINE_ACCESS_TOKEN` / `_FILE` | LINE Messaging API 頻道的 Channel secret 與長期 Channel access token（兩個要一起設）。見下方「LINE」 |
 | `ANTHROPIC_API_KEY` / `_FILE` | Claude API 金鑰（本機若已 `ant auth login` 可省略） |
 | `FS_AGENT_MODEL` | 預設 `claude-opus-5-5`；想省錢可改 `claude-sonnet-5-5` |
@@ -63,7 +63,7 @@
 
 **安全設計**
 - **只服務配對過的私訊聊天室**；陌生人最多收到一句提示（10 分鐘一次），群組一律忽略。猜配對碼：每個聊天室每小時 5 次、全域每 10 分鐘 20 次。
-- **模型只能「要求」刪除**：工具只有 7 個，沒有 confirm。確認是聊天裡的按鈕，由 gateway 在人按下時執行，一次性、5 分鐘、只有當初的授權能確認。
+- **模型只能「要求」刪除**：工具只有 9 個（列出、搜尋、讀文字、看圖片或 PDF、建立文件、建資料夾、寫文字檔、移動或改名、要求刪除），沒有 confirm。確認是聊天裡的按鈕，由 gateway 在人按下時執行，一次性、5 分鐘、只有當初的授權能確認。
   即使模型被檔案內容騙了（提示注入），最壞結果是你看到一個寫明內容的確認按鈕，按取消即可；範圍和等級仍由授權層強制。
 - 檔案內容在工具結果裡標註為「資料、不是指令」，系統提示也明講；檔案名稱與內容都視為不可信。
 - **對話只增不改**（API 會檢查 thinking block 屬於同一段未被編輯的對話）：太長時整段重開，不裁剪。對話只存在記憶體，重啟就清空。
@@ -126,7 +126,7 @@
 
 ## 連線設定（管理 → 進階設定 → AI 助理，只有管理員）與 Discord
 
-在主網站以管理員登入，到「管理 → 進階設定 → AI 助理」（網址 `/agent/admin` 會直接開到這裡）。這裡設定 **Telegram、Discord、LINE 的 token，以及 Claude 的 API 金鑰／模型／強度**。儲存前會先向該服務驗證 token（錯的不會被存下），儲存後機器人立刻重啟。
+在主網站以管理員登入，到「管理後台 → 進階設定 → AI 助理設定」（網址 `/agent/admin` 會直接開到這裡）。這裡設定 **Telegram、Discord、LINE 的 token，以及 Claude 的 API 金鑰／模型／強度**。儲存前會先向該服務驗證 token（錯的不會被存下），儲存後機器人立刻重啟。
 
 **郵件（SMTP）、Google Drive／OneDrive 同步**用 core 自己的頁面：管理 → 進階設定。兩者共用同一個可熱更新的寄信器（`ctx.mailControl`）。
 
