@@ -511,6 +511,30 @@ const MIGRATIONS: string[] = [
   ALTER TABLE users ADD COLUMN username TEXT;
   CREATE UNIQUE INDEX users_username_lower ON users (lower(username));
   `,
+  /* 15: two-way sync between a folder and a cloud drive (Google Drive, Microsoft 365). Tokens are encrypted by the writer. */ `
+  CREATE TABLE sync_pairs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    local_node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    remote_root TEXT NOT NULL,
+    credentials TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at INTEGER,
+    last_error TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX sync_pairs_user ON sync_pairs(user_id);
+  CREATE TABLE sync_items (
+    pair_id TEXT NOT NULL REFERENCES sync_pairs(id) ON DELETE CASCADE,
+    local_id TEXT NOT NULL,
+    remote_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    local_hash TEXT,
+    remote_rev TEXT,
+    PRIMARY KEY (pair_id, local_id)
+  );
+  `,
 ];
 
 
