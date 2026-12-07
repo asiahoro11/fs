@@ -12,6 +12,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(initialError ? err({ code: initialError }) : '');
   const [busy, setBusy] = useState(false);
@@ -155,7 +156,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
           setError('');
           try {
             if (signUp) {
-              const reg = await api.register(email, name, password);
+              const reg = await api.register(email, name, password, username.trim());
               if (reg.status === 'pending') {
                 // Waiting for an administrator: nothing to sign in to yet.
                 setNotice(t('signUpPending'));
@@ -205,9 +206,9 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
               </label>
             )}
             <label className="field">
-              <span>{showLdap ? `${ldap!.label}: ${t('username')}` : t('email')}</span>
+              <span>{showLdap ? `${ldap!.label}: ${t('username')}` : signUp ? t('email') : t('loginIdOrEmail')}</span>
               <input
-                type={showLdap ? 'text' : 'email'}
+                type={showLdap || !signUp ? 'text' : 'email'}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="username"
@@ -217,6 +218,13 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
                 autoFocus={oidc.length === 0}
               />
             </label>
+            {signUp && (
+              <label className="field">
+                <span>{t('loginIdOptional')}</span>
+                <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}" />
+                <small className="muted">{t('loginIdHint')}</small>
+              </label>
+            )}
             <label className="field">
               <span>{t('password')}</span>
               <input

@@ -6,7 +6,7 @@ import { requireRole } from './acl';
 import * as admin from './admin';
 import * as mailsettings from './mailsettings';
 import { hostStatus } from './hoststatus';
-import { authenticate, login, logout, register } from './auth';
+import { authenticate, login, logout, register, setUsername } from './auth';
 import { beginTwoFactorSetup, beginTwoFactorSetupByChallenge, completeTwoFactorLogin, completeTwoFactorSetup, disableTwoFactor, enableTwoFactor, recoveryCodesLeft } from './twofactor';
 import type { Ctx } from './context';
 import { AppError } from './errors';
@@ -281,6 +281,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       c,
       z.object({
         email: z.string().max(254),
+        username: z.string().max(40).optional(),
         name: z.string().trim().min(1).max(100),
         password: z.string().min(8).max(200),
       }),
@@ -453,6 +454,11 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     const { password, code } = await body(c, z.object({ password: z.string().max(1024), code: z.string().max(64) }));
     await disableTwoFactor(ctx, c.get('user'), password, code);
     return c.body(null, 204);
+  });
+  // Set or clear (null / empty) the signed-in account's own sign-in ID.
+  app.put('/api/me/username', async (c) => {
+    const { username } = await body(c, z.object({ username: z.string().max(40).nullable() }));
+    return c.json({ username: await setUsername(ctx, c.get('user').id, username) });
   });
   app.get('/api/me/2fa', async (c) => c.json({ enabled: c.get('user').twoFactor, recoveryCodesLeft: await recoveryCodesLeft(ctx, c.get('user').id) }));
   app.post('/api/auth/logout', async (c) => {
@@ -731,6 +737,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       c,
       z.object({
         email: z.string().max(254),
+        username: z.string().max(40).optional(),
         name: z.string().max(100),
         password: z.string().min(8).max(200),
         isAdmin: z.boolean().optional(),
@@ -745,6 +752,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       c,
       z.object({
         name: z.string().max(100).optional(),
+        username: z.string().max(40).nullable().optional(),
         isAdmin: z.boolean().optional(),
         disabled: z.boolean().optional(),
         quotaBytes: z.number().int().min(0).nullable().optional(),

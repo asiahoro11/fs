@@ -1,6 +1,8 @@
 export interface UserRow {
   id: string;
   email: string;
+  /** Optional sign-in ID; null until one is chosen. Never contains '@'. */
+  username: string | null;
   name: string;
   password_hash: string;
   is_admin: number;
@@ -43,6 +45,7 @@ export interface VersionRow {
 export interface User {
   id: string;
   email: string;
+  username: string | null;
   name: string;
   isAdmin: boolean;
   rootId: string;

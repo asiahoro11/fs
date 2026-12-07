@@ -73,7 +73,7 @@ function UsersTab({ me }: { me: User }) {
 
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return (users ?? []).filter((u) => !q || u.email.toLowerCase().includes(q) || u.name.toLowerCase().includes(q));
+    return (users ?? []).filter((u) => !q || u.email.toLowerCase().includes(q) || (u.username ?? '').includes(q) || u.name.toLowerCase().includes(q));
   }, [users, filter]);
 
   const update = async (u: AdminUser, changes: Parameters<typeof api.adminUpdateUser>[1]) => {
@@ -144,7 +144,7 @@ function UsersTab({ me }: { me: User }) {
                   <th scope="row">
                     <div className="who">
                       <strong>{u.name}</strong>
-                      <small>{u.email}</small>
+                      <small>{u.username ? `${u.username} · ${u.email}` : u.email}</small>
                     </div>
                     <div className="badges">
                       {u.disabled && <span className="badge danger">{t('adminDisabled')}</span>}
@@ -410,10 +410,11 @@ function CreateDialog({
   onCreate,
 }: {
   onClose: () => void;
-  onCreate: (u: { email: string; name: string; password: string; isAdmin: boolean; quotaBytes?: number }) => Promise<void>;
+  onCreate: (u: { email: string; username?: string; name: string; password: string; isAdmin: boolean; quotaBytes?: number }) => Promise<void>;
 }) {
   const { t, err } = useT();
   const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [isAdmin, setIsAdmin] = useState(false);
@@ -432,7 +433,7 @@ function CreateDialog({
           setBusy(true);
           setError('');
           try {
-            await onCreate({ email, name, password, isAdmin, ...(quotaBytes ? { quotaBytes } : {}) });
+            await onCreate({ email, ...(username.trim() ? { username: username.trim() } : {}), name, password, isAdmin, ...(quotaBytes ? { quotaBytes } : {}) });
             onClose();
           } catch (ex) {
             setError(err(ex));
@@ -447,6 +448,11 @@ function CreateDialog({
         <label className="field">
           <span>{t('email')}</span>
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="off" />
+        </label>
+        <label className="field">
+          <span>{t('loginIdOptional')}</span>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={32} />
+          <small className="muted">{t('loginIdHint')}</small>
         </label>
         <label className="field">
           <span>{t('adminTempPassword')}</span>

@@ -7,6 +7,16 @@ import { createChallenge } from './twofactor';
 import type { User, UserRow } from './types';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// A sign-in ID: 3-32 of a-z 0-9 . _ - starting with a letter or digit. No '@', so an ID can never be mistaken for an email.
+const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+
+/** Normalize and validate a username (lower-cased). Empty / missing means "none". */
+export function parseUsername(raw: string | null | undefined): string | null {
+  const v = (raw ?? '').trim().toLowerCase();
+  if (!v) return null;
+  if (!USERNAME_RE.test(v)) throw new AppError(400, 'invalid_username', 'Use 3-32 letters, digits, dot, dash or underscore');
+  return v;
+}
 
 // Precomputed so that login timing does not reveal whether an email exists.
 let dummyHash: Promise<string> | undefined;
@@ -36,19 +46,20 @@ export async function toUser(ctx: Ctx, row: UserRow): Promise<User> {
     row.id,
   );
   if (!root) throw new Error(`user ${row.id} has no root folder`);
-  return { id: row.id, email: row.email, name: row.name, isAdmin: !!row.is_admin, rootId: root.id, twoFactor: !!row.totp_enabled };
+  return { id: row.id, email: row.email, username: row.username ?? null, name: row.name, isAdmin: !!row.is_admin, rootId: root.id, twoFactor: !!row.totp_enabled };
 }
 
 /** Insert a user and their (empty) root folder. The caller wraps this in a transaction. */
 export async function insertUser(
   ctx: Ctx,
-  u: { id: string; email: string; name: string; passwordHash: string; isAdmin: boolean; now: number },
+  u: { id: string; email: string; username?: string | null; name: string; passwordHash: string; isAdmin: boolean; now: number },
 ): Promise<void> {
   await run(
     ctx.db,
-    'INSERT INTO users(id,email,name,password_hash,is_admin,created_at) VALUES (?,?,?,?,?,?)',
+    'INSERT INTO users(id,email,username,name,password_hash,is_admin,created_at) VALUES (?,?,?,?,?,?,?)',
     u.id,
     u.email,
+    u.username ?? null,
     u.name,
     u.passwordHash,
     u.isAdmin ? 1 : 0,
@@ -64,16 +75,36 @@ export async function insertUser(
   );
 }
 
+/** Which unique constraint failed: the sign-in ID or the email. */
+export function uniqueError(err: unknown): AppError {
+  return /username/i.test((err as Error).message ?? '')
+    ? new AppError(409, 'username_taken', 'That ID is already taken')
+    : new AppError(409, 'email_taken', 'Email already registered');
+}
+
+/** Set or clear (null) an account's own sign-in ID. */
+export async function setUsername(ctx: Ctx, userId: string, raw: string | null): Promise<string | null> {
+  const username = parseUsername(raw);
+  try {
+    await run(ctx.db, 'UPDATE users SET username = ? WHERE id = ?', username, userId);
+  } catch (err) {
+    if (isUniqueViolation(err)) throw uniqueError(err);
+    throw err;
+  }
+  return username;
+}
+
 /**
  * Self sign-up. With approval on, the account is created `pending`: no session until an administrator approves it, and then
  * not until it has bound an authenticator app. The very first account (the instance's admin) is always active at once.
  */
 export async function register(
   ctx: Ctx,
-  input: { email: string; name: string; password: string },
+  input: { email: string; username?: string | null; name: string; password: string },
 ): Promise<{ status: 'pending' | 'active' }> {
   const email = input.email.trim().toLowerCase();
   if (!EMAIL_RE.test(email) || email.length > 254) throw new AppError(400, 'invalid_email');
+  const username = parseUsername(input.username);
   if (input.password.length < 8) throw new AppError(400, 'weak_password', 'Password too short');
 
   const count = (await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users'))!.n;
@@ -89,11 +120,11 @@ export async function register(
     await inTx(ctx, async (ctx) => {
       const first = (await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM users'))!.n === 0;
       status = ctx.config.registrationApproval && !first ? 'pending' : 'active';
-      await insertUser(ctx, { id, email, name: input.name.trim(), passwordHash, isAdmin: first, now });
+      await insertUser(ctx, { id, email, username, name: input.name.trim(), passwordHash, isAdmin: first, now });
       if (status === 'pending') await run(ctx.db, "UPDATE users SET status = 'pending' WHERE id = ?", id);
     });
   } catch (err) {
-    if (isUniqueViolation(err)) throw new AppError(409, 'email_taken', 'Email already registered');
+    if (isUniqueViolation(err)) throw uniqueError(err);
     throw err;
   }
   ctx.events.emit('user.registered', { userId: id });
@@ -126,15 +157,18 @@ export async function issueSession(ctx: Ctx, row: UserRow): Promise<{ token: str
  * Password step. For an account with two-step sign-in on, no session is issued: the caller gets a short-lived challenge
  * to exchange, together with a code from the authenticator app, at `completeTwoFactorLogin`.
  */
-export async function login(ctx: Ctx, emailRaw: string, password: string): Promise<LoginResult> {
-  const email = emailRaw.trim().toLowerCase();
+export async function login(ctx: Ctx, idRaw: string, password: string): Promise<LoginResult> {
+  // The identifier is an email when it has an '@' (a username never does), otherwise a username.
+  const email = idRaw.trim().toLowerCase();
   checkLoginRate(email);
-  const row = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE email = ?', email);
+  const row = email.includes('@')
+    ? await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE email = ?', email)
+    : await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE lower(username) = ?', email);
   dummyHash ??= hashPassword('dummy-password-for-timing');
   const ok = await verifyPassword(password, row ? row.password_hash : await dummyHash);
   if (!row || !ok) {
     recordFailure(email);
-    throw new AppError(401, 'invalid_credentials', 'Invalid email or password');
+    throw new AppError(401, 'invalid_credentials', 'Invalid ID/email or password');
   }
   // Only after the password is proven, so this does not reveal which addresses have accounts.
   if (row.disabled_at !== null) throw new AppError(403, 'account_disabled', 'This account has been disabled');

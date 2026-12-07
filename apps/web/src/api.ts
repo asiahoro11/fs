@@ -6,6 +6,7 @@ export type Role = 'viewer' | 'editor' | 'owner';
 export interface User {
   id: string;
   email: string;
+  username?: string | null;
   name: string;
   isAdmin: boolean;
   rootId: string;
@@ -90,6 +91,7 @@ export interface HostStatus {
 export interface AdminUser {
   id: string;
   email: string;
+  username?: string | null;
   name: string;
   isAdmin: boolean;
   twoFactor?: boolean;
@@ -244,11 +246,12 @@ async function request<T>(
 const enc = encodeURIComponent;
 
 export const api = {
-  register: (email: string, name: string, password: string) =>
-    request<{ status: 'pending' | 'active' }>('POST', '/api/auth/register', { email, name, password }, { auth: false }),
+  register: (email: string, name: string, password: string, username?: string) =>
+    request<{ status: 'pending' | 'active' }>('POST', '/api/auth/register', { email, name, password, ...(username ? { username } : {}) }, { auth: false }),
   /** Password step. For an account with two-step sign-in the answer is a challenge to finish with `twoFactorLogin`. */
   login: (email: string, password: string) =>
     request<SignInStep>('POST', '/api/auth/login', { email, password }, { auth: false }),
+  setUsername: (username: string | null) => request<{ username: string | null }>('PUT', '/api/me/username', { username }),
   requestPasswordReset: (email: string) => request<{ ok: true }>('POST', '/api/auth/password-reset/request', { email }, { auth: false }),
   completePasswordReset: (token: string, password: string) =>
     request<void>('POST', '/api/auth/password-reset/complete', { token, password }, { auth: false }),
@@ -360,7 +363,7 @@ export const api = {
   adminTestMail: (to?: string) => request<void>('POST', '/api/admin/mail/test', to ? { to } : {}),
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
-  adminCreateUser: (u: { email: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>
+  adminCreateUser: (u: { email: string; username?: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>
     request<{ user: AdminUser }>('POST', '/api/admin/users', u),
   adminUpdateUser: (id: string, changes: { name?: string; isAdmin?: boolean; disabled?: boolean; quotaBytes?: number | null }) =>
     request<{ user: AdminUser }>('PATCH', `/api/admin/users/${id}`, changes),

@@ -156,6 +156,7 @@ export function SecurityDialog({ user, onClose, onChanged }: { user: User; onClo
         </form>
       ) : (
         <>
+          <LoginIdForm user={user} />
           <p>{t('twoFactorIntro')}</p>
           <p>
             <strong>{status.enabled ? t('twoFactorOn') : t('twoFactorOff')}</strong>
@@ -281,5 +282,43 @@ export function BindTotp({ challenge, onDone, onCancel }: { challenge: string; o
         </button>
       </form>
     </main>
+  );
+}
+
+/** The signed-in person's own sign-in ID: with it they can sign in by ID or by email. */
+function LoginIdForm({ user }: { user: User }) {
+  const { t, err } = useT();
+  const toast = useToast();
+  const [value, setValue] = useState(user.username ?? '');
+  const [saved, setSaved] = useState(user.username ?? '');
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          const r = await api.setUsername(value.trim() || null);
+          setSaved(r.username ?? '');
+          setValue(r.username ?? '');
+          toast(t('loginIdSaved'));
+        } catch (ex) {
+          toast(err(ex), 'error');
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="field">
+        <span>{t('loginIdOptional')}</span>
+        <span className="inline-form">
+          <input value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={32} />
+          <button type="submit" disabled={busy || value.trim().toLowerCase() === saved}>
+            {t('save')}
+          </button>
+        </span>
+        <small className="muted">{t('loginIdHint')}</small>
+      </label>
+    </form>
   );
 }

@@ -3,7 +3,7 @@ import { inTx, type Ctx } from './context';
 import { all, isUniqueViolation, one, run } from './db';
 import { AppError, notFound } from './errors';
 import { hashPassword } from './security';
-import { insertUser } from './auth';
+import { insertUser, parseUsername, uniqueError } from './auth';
 import { clearTwoFactor } from './twofactor';
 import { discardUserUploads } from './uploads';
 import { gcBlobs } from './files';
@@ -76,6 +76,8 @@ export async function auditLog(ctx: Ctx, actor: User, limit = 100): Promise<Audi
 export interface AdminUserDto {
   id: string;
   email: string;
+  /** Sign-in ID, if the account has one. */
+  username: string | null;
   name: string;
   isAdmin: boolean;
   /** Two-step sign-in is on. */
@@ -126,6 +128,7 @@ export async function listUsers(ctx: Ctx, actor: User): Promise<AdminUserDto[]> 
     return {
     id: u.id,
     email: u.email,
+    username: u.username ?? null,
     name: u.name,
     isAdmin: !!u.is_admin,
     twoFactor: !!u.totp_enabled,
@@ -206,11 +209,12 @@ const activeAdmins = async (ctx: Ctx): Promise<number> =>
 export async function createUser(
   ctx: Ctx,
   actor: User,
-  input: { email: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null },
+  input: { email: string; username?: string | null; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null },
 ): Promise<AdminUserDto> {
   requireAdmin(actor);
   const email = input.email.trim().toLowerCase();
   if (!EMAIL_RE.test(email) || email.length > 254) throw new AppError(400, 'invalid_email');
+  const username = parseUsername(input.username);
   if (input.password.length < 8) throw new AppError(400, 'weak_password', 'Password too short');
   const name = input.name.trim().slice(0, 100);
   if (!name) throw new AppError(400, 'invalid_name');
@@ -219,12 +223,12 @@ export async function createUser(
   const id = randomUUID();
   try {
     await inTx(ctx, async (ctx) => {
-      await insertUser(ctx, { id, email, name, passwordHash, isAdmin: !!input.isAdmin, now: Date.now() });
+      await insertUser(ctx, { id, email, username, name, passwordHash, isAdmin: !!input.isAdmin, now: Date.now() });
       if (input.quotaBytes != null) await run(ctx.db, 'UPDATE users SET quota_bytes = ? WHERE id = ?', input.quotaBytes, id);
       await recordAudit(ctx, actor, 'user.create', { id, email }, { isAdmin: !!input.isAdmin, quotaBytes: input.quotaBytes ?? null });
     });
   } catch (err) {
-    if (isUniqueViolation(err)) throw new AppError(409, 'email_taken', 'Email already registered');
+    if (isUniqueViolation(err)) throw uniqueError(err);
     throw err;
   }
   ctx.events.emit('user.registered', { userId: id });
@@ -232,6 +236,7 @@ export async function createUser(
 }
 
 export interface UserChanges {
+  username?: string | null;
   name?: string;
   isAdmin?: boolean;
   disabled?: boolean;
@@ -266,6 +271,18 @@ export async function updateUser(ctx: Ctx, actor: User, userId: string, changes:
       if (name !== u.name) {
         await run(ctx.db, 'UPDATE users SET name = ? WHERE id = ?', name, u.id);
         applied.name = { from: u.name, to: name };
+      }
+    }
+    if (changes.username !== undefined) {
+      const username = parseUsername(changes.username);
+      if (username !== (u.username ?? null)) {
+        try {
+          await run(ctx.db, 'UPDATE users SET username = ? WHERE id = ?', username, u.id);
+        } catch (err) {
+          if (isUniqueViolation(err)) throw uniqueError(err);
+          throw err;
+        }
+        applied.username = { from: u.username ?? null, to: username };
       }
     }
     if (changes.isAdmin !== undefined && changes.isAdmin !== !!u.is_admin) {

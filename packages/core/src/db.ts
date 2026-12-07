@@ -507,6 +507,10 @@ const MIGRATIONS: string[] = [
     updated_at INTEGER NOT NULL
   );
   `,
+  /* 14: an optional sign-in ID (username), unique ignoring case; an account can sign in with it or with its email */ `
+  ALTER TABLE users ADD COLUMN username TEXT;
+  CREATE UNIQUE INDEX users_username_lower ON users (lower(username));
+  `,
 ];
 
 
