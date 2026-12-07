@@ -7,7 +7,8 @@
 #   db/fs-<time>.dump|.sqlite   database snapshots (newest 14 days kept, never fewer than 3)
 #   blobs/                      copy of FS_DATA_DIR/blobs. Blobs are immutable and named by their hash, so this is
 #                               ADDITIVE (nothing is ever removed from it): any snapshot can be restored with its files.
-#   config/<time>/              fs.env, .fs-pg.env, the OnlyOffice secret and totp.key  (secrets: directory is mode 700)
+#   config/<time>/              fs.env, .fs-pg.env, the OnlyOffice secret, totp.key and .fs-agent (the chat-bot tokens and AI keys saved in
+#                               the web app; FS_AGENT_FILE if you moved it)  (secrets: directory is mode 700)
 # Order matters: the database is dumped FIRST, then the blobs are copied, so every file a dump refers to is in the copy.
 # Optional: FS_BACKUP_REMOTE=user@host:/path mirrors everything there with rsync (off-site / other disk: recommended).
 # Not covered: FS_STORAGE=s3 (the bucket is your storage: enable versioning/replication there).
@@ -21,6 +22,7 @@ set -a
 set +a
 
 DATA="${FS_DATA_DIR:-$HOME/fs-data}"
+AGENT_FILE="${FS_AGENT_FILE:-$HOME/.fs-agent}"   # chat-bot tokens and AI keys saved from the web app
 DEST="${FS_BACKUP_DIR:-$HOME/fs-backup}"
 KEEP_DAYS="${FS_BACKUP_KEEP_DAYS:-14}"
 MAX_AGE_H="${FS_BACKUP_MAX_AGE_HOURS:-36}"
@@ -40,6 +42,7 @@ if [ "${1:-}" = "--check" ]; then
   [ -z "$(find "$f" -mmin +$((MAX_AGE_H * 60)))" ] || { echo "CHECK FAILED: newest backup is older than ${MAX_AGE_H}h: $f" >&2; exit 1; }
   verify_db "$f" || { echo "CHECK FAILED: $f is not readable" >&2; exit 1; }
   if [ -f "$DATA/totp.key" ]; then ls "$DEST"/config/*/totp.key >/dev/null 2>&1 || { echo "CHECK FAILED: totp.key is not in the backup" >&2; exit 1; }; fi
+  if [ -f "$AGENT_FILE" ]; then ls "$DEST"/config/*/.fs-agent >/dev/null 2>&1 || { echo "CHECK FAILED: $AGENT_FILE (bot tokens and AI keys) is not in the backup" >&2; exit 1; }; fi
   echo "OK: $f (newer than ${MAX_AGE_H}h), config + blobs present"; exit 0
 fi
 
@@ -74,7 +77,8 @@ if [ "${FS_BACKUP_SECRETS:-true}" = "true" ]; then
   for f in "$HOME/fs.env" "$HOME/.fs-pg.env" "$HOME/.fs-onlyoffice-secret" "$DATA/totp.key"; do
     [ -f "$f" ] && cp -p "$f" "$C/"
   done
-  chmod 600 "$C"/* 2>/dev/null || true
+  [ -f "$AGENT_FILE" ] && cp -p "$AGENT_FILE" "$C/.fs-agent"   # always stored under this name, wherever it lives
+  chmod 600 "$C"/* "$C"/.fs-agent 2>/dev/null || true
   log "config -> $C ($(ls -A "$C" | tr '\n' ' '))"
 fi
 

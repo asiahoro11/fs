@@ -143,7 +143,7 @@ curl http://127.0.0.1:3000/healthz  # 回傳 {"ok":true}
 - **每個人可以用自己的 AI 帳號**：使用者在「AI 助理 → AI 模型」填自己的金鑰，他的聊天就用那組，費用算他自己；沒填就用伺服器共用的那組。**伺服器共用的 AI 仍要先設好**，機器人才會啟動。
 - **登入 ID**：使用者可自己設定一次（左下角盾牌圖示），之後要改由管理員在使用者列表處理。登入時 ID 或 Email 都可以。
 - **網頁設定優先於環境變數**：同一項同時在網頁和 `fs.env` 設定時，以網頁為準；網頁上「移除已儲存的設定」後會回到環境變數。
-- **機器人與 AI 設定檔 `~/.fs-agent`**（網頁儲存的聊天軟體 token、AI 金鑰存在這裡，權限 600，位置可用 `FS_AGENT_FILE` 改）：**備份腳本目前不會備份它**，請自行備份，或還原後到網頁重新填。
+- **機器人與 AI 設定檔 `~/.fs-agent`**（網頁儲存的聊天軟體 token、AI 金鑰存在這裡，權限 600，位置可用 `FS_AGENT_FILE` 改）：備份腳本會一併備份它。因為裡面是金鑰，若設了 `FS_BACKUP_REMOTE`，副本也會同步到遠端那台機器，請確認那邊同樣受保護。
 - Google 登入與 Google Drive 同步需要 **HTTPS 網域**；只用 IP 位址（`http://10.x.x.x:3000`）時 Google 會拒絕重新導向位址。
 
 ## 7. 使用者註冊流程：註冊 → 審核 → 開通 → 綁定 TOTP
@@ -205,12 +205,12 @@ chmod 600 ~/.fs-smtp
 ## 8. 備份與還原
 
 `install-service.sh` 已安裝每日 03:30 執行的備份計時器，備份內容包含資料庫、儲存的檔案，以及無法重建的設定與金鑰：
-`~/fs.env`、`~/.fs-pg.env`、`FS_DATA_DIR/totp.key`。
+`~/fs.env`、`~/.fs-pg.env`、`FS_DATA_DIR/totp.key`，以及 `~/.fs-agent`（網頁儲存的聊天機器人 token 與 AI 金鑰）。
 
 - `totp.key` 用來加密二步驟密鑰，**遺失的話所有已綁定 TOTP 的人都無法通過第二步**（復原碼仍可用，或由管理員重設）。請務必與資料庫一起備份。
 - 備份預設在 `~/fs-backup`；請設定 `FS_BACKUP_REMOTE=user@host:/path` 把副本同步到另一台機器。
 - 檢查備份：`bash ~/fs-app/deploy/backup.sh --check`；立即執行一次：`systemctl --user start fs-backup`。
-- **備份不包含**：`~/.fs-smtp`（寄信密碼）、`~/.fs-agent`（網頁儲存的聊天機器人 token 與 AI 金鑰）、`FS_DATA_DIR/fonts/`（中文 PDF 字型，第 4.1 節可重新下載）。這些請自行保管，或還原後重新設定。其他在網頁儲存的設定（登入 SSO、雲端同步、郵件…）都在資料庫裡，會隨資料庫備份。
+- **備份不包含**：`~/.fs-smtp`（寄信密碼）、`FS_DATA_DIR/fonts/`（中文 PDF 字型，第 4.1 節可重新下載）。這些請自行保管，或還原後重新設定。其他在網頁儲存的設定（登入 SSO、雲端同步、郵件…）都在資料庫裡，會隨資料庫備份。
 - 還原步驟見 [deploy/README.md](../deploy/README.md) 的 Restore 一節。**請在備用機器上實際還原一次**。
 - Docker 安裝：備份 Docker volume（`docker volume ls` 找 `fs_fs-data`，使用 PostgreSQL 時還有它的 volume）與 `.env`；細節見 [DOCKER.md](DOCKER.md)。
 

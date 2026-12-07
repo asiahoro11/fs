@@ -54,5 +54,6 @@ rsync -a $B/blobs/ ~/fs-data/blobs/
 # 3. keys and settings from the matching config copy (same timestamp as the snapshot)
 C=$(ls -1dt $B/config/* | head -1)
 cp -p $C/totp.key ~/fs-data/totp.key 2>/dev/null; cp -p $C/fs.env $C/.fs-pg.env $C/.fs-onlyoffice-secret ~/ 2>/dev/null
+cp -p $C/.fs-agent ~/.fs-agent 2>/dev/null   # chat-bot tokens + AI keys (put it at $FS_AGENT_FILE if you moved it)
 systemctl --user start fs
 ```
