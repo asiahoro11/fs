@@ -44,6 +44,8 @@ export function AgentView() {
   const [pending, setPending] = useState<AgentPending[]>([]);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [keyBox, setKeyBox] = useState<KeyBox | null>(null);
+  // Two frames: which AI answers, and what that AI may touch.
+  const [tab, setTab] = useState<'model' | 'access'>('model');
   useEffect(() => {
     document.title = `${t('agTitle')} · ${t('appName')}`;
   }, [t]);
@@ -98,76 +100,93 @@ export function AgentView() {
   return (
     <div className="agent">
       <h1>{t('agTitle')}</h1>
+      <div role="tablist" className="tabs sub-tabs" aria-label={t('agTitle')}>
+        <button type="button" role="tab" aria-selected={tab === 'model'} className={tab === 'model' ? 'active' : undefined} onClick={() => setTab('model')}>
+          {t('agTabModel')}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'access'} className={tab === 'access' ? 'active' : undefined} onClick={() => setTab('access')}>
+          {t('agTabAccess')}
+          {pending.length > 0 && <span className="badge danger"> {pending.length}</span>}
+        </button>
+      </div>
 
-      <section className="card">
-        <h2>{t('agBots')}</h2>
-        {status && (
-          <div className="chips">
-            {(['telegram', 'discord', 'line'] as const).map((c) => (
-              <span key={c} className={`chip${status[c] ? ' ok' : ''}`}>{CHANNELS[c]}：{status[c] ? t('agOn') : t('agNotSet')}</span>
-            ))}
-            {anyBot && <span className={`chip${status.voice ? ' ok' : ''}`}>{t('agVoice')}：{status.voice ? t('agOn') : t('agOff')}</span>}
-            {status.model && <span className="chip">{t('agModel')}：{status.model}{status.effort ? `（${status.effort}）` : ''}</span>}
-          </div>
-        )}
-        {status && !anyBot && (
-          <p className="muted small">
-            {t('agNoBot')} <a href="/agent/admin" onClick={(e) => (e.preventDefault(), navigate('/agent/admin'))}>{t('agSettings')}</a> {t('agNoBot2')}
-          </p>
-        )}
-      </section>
+      {tab === 'model' && (
+        <>
+          <p className="muted small">{t('agTabModelHelp')}</p>
+          <section className="card">
+            <h2>{t('agBots')}</h2>
+            {status && (
+              <div className="chips">
+                {(['telegram', 'discord', 'line'] as const).map((c) => (
+                  <span key={c} className={`chip${status[c] ? ' ok' : ''}`}>{CHANNELS[c]}：{status[c] ? t('agOn') : t('agNotSet')}</span>
+                ))}
+                {anyBot && <span className={`chip${status.voice ? ' ok' : ''}`}>{t('agVoice')}：{status.voice ? t('agOn') : t('agOff')}</span>}
+                {status.model && <span className="chip">{t('agModel')}：{status.model}{status.effort ? `（${status.effort}）` : ''}</span>}
+              </div>
+            )}
+            {status && !anyBot && (
+              <p className="muted small">
+                {t('agNoBot')} <a href="/agent/admin" onClick={(e) => (e.preventDefault(), navigate('/agent/admin'))}>{t('agSettings')}</a> {t('agNoBot2')}
+              </p>
+            )}
+          </section>
 
-      <MyAiCard />
-
-      {pending.length > 0 && (
-        <section className="card" aria-live="polite">
-          <h2>{t('agPending')}</h2>
-          <p className="muted small">{t('agPendingHelp')}</p>
-          <ul className="agent-list">
-            {pending.map((p) => (
-              <li key={p.id}>
-                <span><strong>{p.grantLabel}</strong>：{p.summary}</span>
-                <span className="actions">
-                  <button type="button" className="danger" onClick={() => void decide(p, 'confirm')}>{t('agConfirm')}</button>
-                  <button type="button" onClick={() => void decide(p, 'cancel')}>{t('cancel')}</button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+          <MyAiCard />
+        </>
       )}
 
-      <section className="card">
-        <h2>{t('agGrants')}</h2>
-        <p className="muted small">{t('agGrantsHelp')}</p>
-        {grants === null ? (
-          <p className="muted">{t('loading')}</p>
-        ) : grants.length === 0 ? (
-          <p className="empty">{t('agNoGrants')}</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr><th>{t('agName')}</th><th>{t('agLevel')}</th><th>{t('agFolder')}</th><th>{t('agState')}</th><th /></tr>
-              </thead>
-              <tbody>
-                {grants.map((g) => {
-                  const st = stateOf(g);
-                  return (
-                    <tr key={g.id} className={live(g) ? undefined : 'dim'}>
-                      <td>{g.label}</td>
-                      <td><span className="chip">{t(`agLevel_${g.level}` as 'agLevel_read')}</span></td>
-                      <td className="mono">{g.folderPath ?? t('agFolderGone')}</td>
-                      <td>
-                        <span className={`chip ${st.cls}`}>{st.text}</span>
-                        {!g.revokedAt && <div className="muted small">{t('agUntil', { when: formatDate(g.expiresAt) })}</div>}
-                      </td>
-                      <td className="actions">
-                        {live(g) && (
-                          <>
-                            <button type="button" onClick={() => api.agentPairing(g.id).then((r) => setPairing({ grantId: g.id, label: g.label, ...r })).catch(fail)}>{t('agPairCode')}</button>
-                            <button type="button" onClick={() => api.agentKeys(g.id).then((r) => setKeyBox({ grant: g, keys: r.tokens, fresh: null })).catch(fail)}>{t('agOutsideAi')}</button>
-                            <button type="button" className={`danger${armed === g.id ? ' armed' : ''}`} onClick={() => void revoke(g)}>{armed === g.id ? t('agSure') : t('agRevoke')}</button>
+      {tab === 'access' && (
+        <>
+          <p className="muted small">{t('agTabAccessHelp')}</p>
+          {pending.length > 0 && (
+            <section className="card" aria-live="polite">
+              <h2>{t('agPending')}</h2>
+              <p className="muted small">{t('agPendingHelp')}</p>
+              <ul className="agent-list">
+                {pending.map((p) => (
+                  <li key={p.id}>
+                    <span><strong>{p.grantLabel}</strong>：{p.summary}</span>
+                    <span className="actions">
+                      <button type="button" className="danger" onClick={() => void decide(p, 'confirm')}>{t('agConfirm')}</button>
+                      <button type="button" onClick={() => void decide(p, 'cancel')}>{t('cancel')}</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section className="card">
+            <h2>{t('agGrants')}</h2>
+            <p className="muted small">{t('agGrantsHelp')}</p>
+            {grants === null ? (
+              <p className="muted">{t('loading')}</p>
+            ) : grants.length === 0 ? (
+              <p className="empty">{t('agNoGrants')}</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>{t('agName')}</th><th>{t('agLevel')}</th><th>{t('agFolder')}</th><th>{t('agState')}</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {grants.map((g) => {
+                      const st = stateOf(g);
+                      return (
+                        <tr key={g.id} className={live(g) ? undefined : 'dim'}>
+                          <td>{g.label}</td>
+                          <td><span className="chip">{t(`agLevel_${g.level}` as 'agLevel_read')}</span></td>
+                          <td className="mono">{g.folderPath ?? t('agFolderGone')}</td>
+                          <td>
+                            <span className={`chip ${st.cls}`}>{st.text}</span>
+                            {!g.revokedAt && <div className="muted small">{t('agUntil', { when: formatDate(g.expiresAt) })}</div>}
+                          </td>
+                          <td className="actions">
+                            {live(g) && (
+                              <>
+                                <button type="button" onClick={() => api.agentPairing(g.id).then((r) => setPairing({ grantId: g.id, label: g.label, ...r })).catch(fail)}>{t('agPairCode')}</button>
+                                <button type="button" onClick={() => api.agentKeys(g.id).then((r) => setKeyBox({ grant: g, keys: r.tokens, fresh: null })).catch(fail)}>{t('agOutsideAi')}</button>
+                                <button type="button" className={`danger${armed === g.id ? ' armed' : ''}`} onClick={() => void revoke(g)}>{armed === g.id ? t('agSure') : t('agRevoke')}</button>
                           </>
                         )}
                       </td>
@@ -265,6 +284,8 @@ export function AgentView() {
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 }
