@@ -11,7 +11,8 @@
 |---|---|
 | 學會怎麼使用（一般使用者、管理員） | **[使用手冊（含圖片）](docs/MANUAL.md)** |
 | 在 Linux 伺服器上安裝、開放註冊、備份、升級 | [安裝與維運手冊](docs/INSTALL.md) |
-| 用 Docker 安裝（含 OnlyOffice、PostgreSQL、HTTPS） | [Docker 安裝](docs/DOCKER.md) |
+| 用 Docker 安裝（含 OnlyOffice、PostgreSQL、HTTPS；最快：直接用發佈好的映像檔） | [Docker 安裝](docs/DOCKER.md)、[Releases](https://github.com/asiahoro11/fs/releases) |
+| 設定 AI 助理、雲端同步 | [AGENT.md](docs/AGENT.md)、[GOOGLE-SYNC.md](docs/GOOGLE-SYNC.md)、[M365-SYNC.md](docs/M365-SYNC.md) |
 | 線上編輯 Word / Excel / PowerPoint | [ONLYOFFICE.md](docs/ONLYOFFICE.md) |
 | 改用 PostgreSQL | [POSTGRES.md](docs/POSTGRES.md) |
 | 接公司帳號（LDAP / Active Directory）或 OpenID Connect | [SSO.md](docs/SSO.md) |
@@ -24,11 +25,13 @@
 - **版本歷史**：每次上傳同名檔案或在線上編輯後儲存，都會新增一個版本。**還原是非破壞性的**——還原會新增一個「內容與舊版相同」的新版本，歷史永遠不會被改寫，還原本身也能再還原。
 - **分享**：分享給指定的人（可檢視／可編輯）、分享給群組，或建立公開連結（可設密碼與到期日、可隨時撤銷）。
 - **群組**：任何人都能建立群組；支援**巢狀群組**，以及由管理員設定的群組**儲存層級**。
-- **垃圾桶**：刪除先進垃圾桶，可還原；永久刪除才真正移除。
+- **垃圾桶**：刪除先進垃圾桶，可還原；永久刪除才真正移除。可勾選多個項目一次還原或永久刪除，也能一鍵清空。
 - **線上編輯**：文字類檔案（txt、md、json、csv、程式碼等，1 MB 以內）有內建編輯器，並防止多人同時修改時互相覆蓋；接上 OnlyOffice 文件伺服器後，Word / Excel / PowerPoint 也能在瀏覽器多人共同編輯。
-- **帳號安全**：二步驟驗證（TOTP，相容 Google / Microsoft Authenticator、1Password 等）與一次性備援碼；註冊審核制（管理員通過後，新帳號需先綁定驗證器 App）；忘記密碼信（需設定 SMTP）。
+- **帳號安全**：二步驟驗證（TOTP，相容 Google / Microsoft Authenticator、1Password 等）與一次性備援碼；註冊審核制（管理員通過後，新帳號需先綁定驗證器 App）；忘記密碼信（需設定 SMTP）；可用**登入 ID 或電子郵件**登入（ID 由使用者設定一次，之後由管理員更改）。
 - **管理後台**：主機狀態（CPU／記憶體／磁碟儀表、健康檢查與警告）、使用者管理（儲存上限、角色、停用、全部登出、重設密碼與二步驟、刪除、審核申請）、群組儲存層級、稽核紀錄、總覽與維護工具。
-- **單一登入**：LDAP / Active Directory 與 OpenID Connect（Entra ID、Okta、Keycloak、Google…）。
+- **單一登入**：LDAP / Active Directory 與 OpenID Connect（Entra ID、Okta、Keycloak、Google…），在網頁「管理後台 → 進階設定」點選設定，儲存立即生效。
+- **雲端同步**：資料夾與 Google Drive、OneDrive 雙向同步（大檔分段傳送、衝突兩份都保留），可分享給群組，管理員可限定哪些群組能用。見 [Google](docs/GOOGLE-SYNC.md)、[OneDrive](docs/M365-SYNC.md)。
+- **AI 助理**：用 Telegram、Discord、LINE 對機器人下指令（文字或語音），AI 只能在你授權的資料夾內動作，刪除一定要你按確認；可傳照片或檔案請它整理成 Word／PDF；支援 Claude、OpenAI、Gemini、OpenRouter 與自架的 OpenAI 相容服務，每個人也可以用自己的 AI 帳號；也能接外部 AI（MCP）。見 [AGENT.md](docs/AGENT.md)。
 - **其他**：配額（含舊版本與垃圾桶）、版本保留政策、登入與分享連結的速率限制、繁體中文與英文介面。
 
 ## 快速開始（試用）
@@ -76,7 +79,7 @@ npm run typecheck    # 後端與網頁
 | `FS_ONLYOFFICE_URL` / `FS_ONLYOFFICE_JWT_SECRET` | – | 啟用線上 Office 編輯 |
 | `FS_LOCAL_LOGIN` | `true` | `false` 停用密碼登入與註冊（搭配單一登入） |
 
-寄信用的 SMTP 設定（含密碼）請放在只有擁有者能讀的 `~/.fs-smtp`（權限 600），不要放進一般的環境變數檔，詳見 [安裝手冊 5.1](docs/INSTALL.md#51-審核通過後寄信通知選用)。
+寄信用的 SMTP 設定（含密碼）請放在只有擁有者能讀的 `~/.fs-smtp`（權限 600），不要放進一般的環境變數檔，詳見 [安裝手冊 7.1](docs/INSTALL.md#71-審核通過後寄信通知選用)。
 
 ## 運作原理（重點）
 
