@@ -72,6 +72,15 @@
 - 日誌與錯誤訊息不含 bot token 與檔案內容。
 - Claude 請求使用 `fallbacks: "default"`（安全分類器拒絕時由 API 自動改用備援模型）與提示快取，不設 `thinking`（Opus 5.5 恆開）、不強制工具。
 
+## 傳照片與檔案、整理成 Word / PDF
+
+授權等級是「讀寫」以上時，可以直接把**照片或檔案**傳給機器人（單檔上限 15 MB；Telegram、Discord、LINE 都支援）。
+
+- **沒有附文字說明**：只把檔案存進授權資料夾底下的 `inbox` 資料夾（不存在就建立），並回覆「已存到 inbox」。這時不會呼叫 AI，不花用量。
+- **附上文字說明**（例如「把這張收據整理成 Word 和 PDF」）：存進 `inbox` 後，AI 用 `view_file` 看圖片或 PDF（單檔上限 8 MB，內容視為資料而不是指令），再用 `create_document` 把整理好的 Markdown 內容產生 `.docx`、`.pdf`，或兩者，寫進授權資料夾。
+- 這些動作都受授權限制：範圍在授權資料夾內、等級至少「讀寫」，並寫入操作紀錄（只記檔名與結果）。
+- **PDF 含中文需要字型**：伺服器要有 CJK 字型，預設讀 `<資料目錄>/fonts/NotoSansTC.ttf`，也可用 `FS_PDF_FONT` 指定。Docker 映像檔已內建；自行安裝的伺服器見 [INSTALL.md](INSTALL.md) 第 4.1 節。沒有字型時含中文的 PDF 會失敗（回報 `pdf_font_missing`），Word 不受影響。
+
 ## 語音
 
 在 Telegram 按住麥克風傳語音訊息即可。流程：下載 → **雲端轉文字** → 先把聽到的內容回給你（`🎤 「…」`）→ 再當成打字處理。
