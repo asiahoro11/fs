@@ -2,9 +2,49 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { AppError, auth, files, totp, type Ctx, type Plugin, type User } from '@fs/core';
 import { createPair, syncPair, type SyncReport } from './engine';
-import { GoogleDriveProvider, exchangeGoogleCode, googleAuthUrl, type GoogleCredentials } from './google';
+import { GoogleDriveProvider, exchangeGoogleCode, googleAuthUrl } from './google';
+import { M365Provider, exchangeM365Code, m365AuthUrl } from './m365';
 import type { CloudProvider } from './provider';
-import { clearGoogleClient, getPairRow, listPairRows, loadGoogleClient, parseDriveFolder, saveGoogleClient, type PairRow } from './store';
+import { PROVIDER_IDS, clearClient, getPairRow, listPairRows, loadClient, parseDriveFolder, saveClient, type OAuthClient, type PairRow, type ProviderId } from './store';
+
+interface Creds {
+  refreshToken: string;
+}
+/** Everything that differs between clouds; the routes, the pending-consent bookkeeping and the schedule are shared. */
+interface ProviderDef {
+  authUrl(c: OAuthClient, redirectUri: string, state: string): string;
+  exchange(c: OAuthClient, redirectUri: string, code: string, f: typeof fetch): Promise<Creds>;
+  make(c: OAuthClient, creds: Creds, f: typeof fetch, onCreds: (c: Creds) => Promise<void>): CloudProvider & { resolveFolder?(path: string): Promise<string> };
+  /** Validate what the person typed for the remote folder, early (before the consent trip). */
+  parseRemote(input: string): string;
+  /** Name for the folder made when none was given. */
+  newFolderName(localName: string): string;
+}
+const DEFS: Record<ProviderId, ProviderDef> = {
+  google: {
+    authUrl: googleAuthUrl,
+    exchange: exchangeGoogleCode,
+    make: (c, creds, f) => new GoogleDriveProvider(c, creds, f),
+    parseRemote: parseDriveFolder,
+    newFolderName: (n) => `fs - ${n}`,
+  },
+  m365: {
+    authUrl: m365AuthUrl,
+    exchange: exchangeM365Code,
+    make: (c, creds, f, onCreds) => new M365Provider(c, creds, f, onCreds),
+    // A path under the OneDrive root, e.g. "Documents/Work"; looked up after sign-in.
+    parseRemote: (v) => {
+      const p = v.trim().replace(/^\/+|\/+$/g, '');
+      if (/[\u0000-\u001f"*:<>?\\|]/.test(p)) throw new AppError(400, 'invalid_remote_folder', 'Not a OneDrive folder path');
+      return p;
+    },
+    newFolderName: (n) => `fs - ${n}`,
+  },
+};
+const parseProvider = (v: string): ProviderId => {
+  if (!(PROVIDER_IDS as readonly string[]).includes(v)) throw new AppError(404, 'not_found', 'Unknown provider');
+  return v as ProviderId;
+};
 
 type App = Parameters<Plugin['setup']>[1];
 
@@ -31,17 +71,19 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
   const env = opts.env ?? {};
   const f = opts.fetch ?? fetch;
   /** Authorisations in progress: state -> who started it and for which folder. In memory is enough: they last minutes. */
-  const pending = new Map<string, { userId: string; localNodeId: string; remote: string; expires: number }>();
+  const pending = new Map<string, { provider: ProviderId; userId: string; localNodeId: string; remote: string; expires: number }>();
   const running = new Set<string>();
 
-  const redirectUri = (ctx: Ctx) => (ctx.config.publicUrl ? `${ctx.config.publicUrl.replace(/\/$/, '')}/api/sync/google/callback` : null);
+  const redirectUri = (ctx: Ctx, p: ProviderId) => (ctx.config.publicUrl ? `${ctx.config.publicUrl.replace(/\/$/, '')}/api/sync/${p}/callback` : null);
 
   async function providerFor(ctx: Ctx, row: PairRow): Promise<CloudProvider> {
-    if (row.provider !== 'google') throw new AppError(400, 'unknown_provider');
-    const g = await loadGoogleClient(ctx, env);
-    if (!g) throw new AppError(409, 'sync_not_configured', 'Google sync is not configured');
+    const id = parseProvider(row.provider);
+    const g = await loadClient(ctx, id, env);
+    if (!g) throw new AppError(409, 'sync_not_configured', 'This cloud is not configured');
     if (!row.credentials) throw new AppError(409, 'not_connected', 'This connection has no credentials');
-    return new GoogleDriveProvider(g.client, JSON.parse(totp.decryptSecret(ctx, row.credentials)) as GoogleCredentials, f);
+    return DEFS[id].make(g.client, JSON.parse(totp.decryptSecret(ctx, row.credentials)) as Creds, f, async (c) => {
+      await ctx.db.query('UPDATE sync_pairs SET credentials = ? WHERE id = ?', [totp.encryptSecret(ctx, JSON.stringify(c)), row.id]);
+    });
   }
 
   /** One pass for a pair; never runs twice at once. Problems are stored on the pair for the UI. */
@@ -74,31 +116,37 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
     name: 'cloud-sync',
 
     setupPublic(ctx: Ctx, app: App) {
-      // Where Google sends the person back. No session header on a browser redirect: the one-time `state` says who this is.
-      app.get('/api/sync/google/callback', async (c) => {
+      // Where the cloud sends the person back. No session header on a browser redirect: the one-time `state` says who this is.
+      app.get('/api/sync/:provider/callback', async (c) => {
+        const pid = parseProvider(c.req.param('provider'));
+        const def = DEFS[pid];
         const base = (ctx.config.publicUrl ?? '').replace(/\/$/, '');
         const back = (status: string) => c.redirect(`${base}/?sync=${status}`, 302);
-        const st = pending.get(c.req.query('state') ?? '');
-        if (st) pending.delete(c.req.query('state')!);
-        if (!st || st.expires < Date.now()) return back('expired');
+        const key = c.req.query('state') ?? '';
+        const st = pending.get(key);
+        pending.delete(key);
+        if (!st || st.expires < Date.now() || st.provider !== pid) return back('expired');
         const code = c.req.query('code');
         if (!code) return back('denied');
         try {
-          const g = await loadGoogleClient(ctx, env);
-          const uri = redirectUri(ctx);
+          const g = await loadClient(ctx, pid, env);
+          const uri = redirectUri(ctx, pid);
           const user = await auth.userById(ctx, st.userId);
           if (!g || !uri || !user) return back('error');
-          const creds = await exchangeGoogleCode(g.client, uri, code, f);
-          const drive = new GoogleDriveProvider(g.client, creds, f);
+          let creds = await def.exchange(g.client, uri, code, f);
+          // Some clouds roll the refresh token on every refresh: what gets saved must be the newest one.
+          const cloud = def.make(g.client, creds, f, async (c) => void (creds = c));
           const local = await files.getNode(ctx, user, st.localNodeId);
-          // No folder given: make a fresh one, so nothing existing in Drive is touched by the first sync.
-          const remoteRoot = st.remote || (await drive.mkdir('root', `fs - ${local.name}`)).id;
-          if (st.remote) await drive.list(remoteRoot); // fails here, not at the first run, if the folder is wrong
-          const pair = await createPair(ctx, user, { provider: 'google', localNodeId: st.localNodeId, remoteRoot, credentials: totp.encryptSecret(ctx, JSON.stringify(creds)) });
+          let remoteRoot = st.remote;
+          if (remoteRoot && cloud.resolveFolder) remoteRoot = await cloud.resolveFolder(remoteRoot);
+          // No folder given: make a fresh one, so nothing existing in the cloud is touched by the first sync.
+          if (!remoteRoot) remoteRoot = (await cloud.mkdir('root', def.newFolderName(local.name))).id;
+          else await cloud.list(remoteRoot); // fails here, not at the first run, if the folder is wrong
+          const pair = await createPair(ctx, user, { provider: pid, localNodeId: st.localNodeId, remoteRoot, credentials: totp.encryptSecret(ctx, JSON.stringify(creds)) });
           void runPair(ctx, pair.id).catch(() => undefined); // first sync in the background; errors are kept on the pair
           return back('connected');
         } catch (e) {
-          console.error('[sync] google connect failed:', (e as Error).message);
+          console.error(`[sync] ${pid} connect failed:`, (e as Error).message);
           return back('error');
         }
       });
@@ -111,20 +159,22 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
         return u;
       };
 
-      // ---- admin: the Google OAuth client
-      const googleStatus = async () => {
-        const g = await loadGoogleClient(ctx, env);
-        return { configured: !!g, source: g?.source ?? 'none', redirectUri: redirectUri(ctx) };
+      // ---- admin: the OAuth client of each cloud
+      const clientStatus = async (p: ProviderId) => {
+        const g = await loadClient(ctx, p, env);
+        return { configured: !!g, source: g?.source ?? 'none', redirectUri: redirectUri(ctx, p) };
       };
-      app.get('/api/admin/sync/google', async (c) => (adminOnly(c), c.json(await googleStatus())));
-      app.put('/api/admin/sync/google', async (c) => {
+      app.get('/api/admin/sync/:provider', async (c) => (adminOnly(c), c.json(await clientStatus(parseProvider(c.req.param('provider'))))));
+      app.put('/api/admin/sync/:provider', async (c) => {
         const u = adminOnly(c);
-        await saveGoogleClient(ctx, u, await readJson(c, z.object({ clientId: z.string(), clientSecret: z.string() })));
-        return c.json(await googleStatus());
+        const p = parseProvider(c.req.param('provider'));
+        await saveClient(ctx, u, p, await readJson(c, z.object({ clientId: z.string(), clientSecret: z.string(), tenant: z.string().max(100).optional() })));
+        return c.json(await clientStatus(p));
       });
-      app.delete('/api/admin/sync/google', async (c) => {
-        await clearGoogleClient(ctx, adminOnly(c));
-        return c.json(await googleStatus());
+      app.delete('/api/admin/sync/:provider', async (c) => {
+        const p = parseProvider(c.req.param('provider'));
+        await clearClient(ctx, adminOnly(c), p);
+        return c.json(await clientStatus(p));
       });
 
       // ---- people: their connections
@@ -132,7 +182,8 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
         const user = c.get('user');
         const rows = await listPairRows(ctx, user.id);
         return c.json({
-          google: { available: !!(await loadGoogleClient(ctx, env)) && !!redirectUri(ctx) },
+          google: { available: !!(await loadClient(ctx, 'google', env)) && !!redirectUri(ctx, 'google') },
+          m365: { available: !!(await loadClient(ctx, 'm365', env)) && !!redirectUri(ctx, 'm365') },
           pairs: rows.map((r) => ({
             id: r.id,
             provider: r.provider,
@@ -148,19 +199,21 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
         });
       });
 
-      app.post('/api/sync/google/connect', async (c) => {
+      app.post('/api/sync/:provider/connect', async (c) => {
         const user = c.get('user');
+        const pid = parseProvider(c.req.param('provider'));
+        const def = DEFS[pid];
         const { localNodeId, remote } = await readJson(c, z.object({ localNodeId: z.string(), remote: z.string().max(500).optional() }));
-        const g = await loadGoogleClient(ctx, env);
-        const uri = redirectUri(ctx);
-        if (!g) throw new AppError(409, 'sync_not_configured', 'Ask an administrator to set up Google sync first');
-        if (!uri) throw new AppError(409, 'public_url_missing', 'The server needs FS_PUBLIC_URL to connect Google');
+        const g = await loadClient(ctx, pid, env);
+        const uri = redirectUri(ctx, pid);
+        if (!g) throw new AppError(409, 'sync_not_configured', 'Ask an administrator to set up this cloud first');
+        if (!uri) throw new AppError(409, 'public_url_missing', 'The server needs FS_PUBLIC_URL to connect a cloud');
         const node = await files.getNode(ctx, user, localNodeId);
         if (node.type !== 'folder') throw new AppError(400, 'not_a_folder');
         for (const [k, v] of pending) if (v.expires < Date.now()) pending.delete(k);
         const state = randomBytes(24).toString('base64url');
-        pending.set(state, { userId: user.id, localNodeId, remote: parseDriveFolder(remote ?? ''), expires: Date.now() + STATE_TTL });
-        return c.json({ url: googleAuthUrl(g.client, uri, state) });
+        pending.set(state, { provider: pid, userId: user.id, localNodeId, remote: def.parseRemote(remote ?? ''), expires: Date.now() + STATE_TTL });
+        return c.json({ url: def.authUrl(g.client, uri, state) });
       });
 
       app.patch('/api/sync/pairs/:id', async (c) => {

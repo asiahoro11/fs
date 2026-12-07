@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type NodeDto, type SyncPairDto } from './api';
+import { api, type NodeDto, type SyncPairDto, type SyncProvider } from './api';
 import { formatDate } from './format';
 import { useT } from './i18n';
 import { ConfirmDialog, Modal, useToast } from './ui';
@@ -8,7 +8,8 @@ import { ConfirmDialog, Modal, useToast } from './ui';
 export function SyncDialog({ onClose }: { onClose: () => void }) {
   const { t, err } = useT();
   const toast = useToast();
-  const [state, setState] = useState<{ google: { available: boolean }; pairs: SyncPairDto[] } | null>(null);
+  const [state, setState] = useState<{ google: { available: boolean }; m365: { available: boolean }; pairs: SyncPairDto[] } | null>(null);
+  const [provider, setProvider] = useState<SyncProvider>('google');
   const [folders, setFolders] = useState<NodeDto[]>([]);
   const [local, setLocal] = useState('');
   const [remote, setRemote] = useState('');
@@ -31,6 +32,10 @@ export function SyncDialog({ onClose }: { onClose: () => void }) {
       })
       .catch(() => undefined);
   }, [load]);
+  // Start on a cloud the administrator has actually enabled.
+  useEffect(() => {
+    if (state && !state[provider].available) setProvider(state.google.available ? 'google' : 'm365');
+  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
   // While something runs, look again soon.
   useEffect(() => {
     if (!state?.pairs.some((p) => p.running)) return;
@@ -64,7 +69,7 @@ export function SyncDialog({ onClose }: { onClose: () => void }) {
               {state.pairs.map((p) => (
                 <li key={p.id} className={p.lastError ? 'bad' : undefined}>
                   <div>
-                    <strong>{p.localName}</strong> <span className="muted">↔ Google Drive</span>
+                    <strong>{p.localName}</strong> <span className="muted">↔ {p.provider === 'm365' ? t('syncProviderM365') : t('syncProviderGoogle')}</span>
                     <small className="muted">
                       {p.running ? t('syncRunning') : p.lastRunAt ? t('syncLast', { when: formatDate(p.lastRunAt) }) : t('syncNever')}
                       {!p.enabled && ` · ${t('syncPaused')}`}
@@ -92,7 +97,7 @@ export function SyncDialog({ onClose }: { onClose: () => void }) {
           )}
 
           <h2>{t('syncAddTitle')}</h2>
-          {!state.google.available ? (
+          {!state.google.available && !state.m365.available ? (
             <p className="muted" role="note">{t('syncUnavailable')}</p>
           ) : folders.length === 0 ? (
             <p className="muted">{t('syncNoFolder')}</p>
@@ -101,11 +106,18 @@ export function SyncDialog({ onClose }: { onClose: () => void }) {
               onSubmit={(e) => {
                 e.preventDefault();
                 void act('connect', async () => {
-                  const r = await api.syncGoogleConnect(local, remote);
+                  const r = await api.syncConnect(provider, local, remote);
                   window.location.assign(r.url); // Google's consent page; it sends the person back here
                 });
               }}
             >
+              <label className="field">
+                <span>{t('syncCloud')}</span>
+                <select value={provider} onChange={(e) => setProvider(e.target.value as SyncProvider)}>
+                  {state.google.available && <option value="google">{t('syncProviderGoogle')}</option>}
+                  {state.m365.available && <option value="m365">{t('syncProviderM365')}</option>}
+                </select>
+              </label>
               <label className="field">
                 <span>{t('syncLocalFolder')}</span>
                 <select value={local} onChange={(e) => setLocal(e.target.value)}>
@@ -117,13 +129,13 @@ export function SyncDialog({ onClose }: { onClose: () => void }) {
                 </select>
               </label>
               <label className="field">
-                <span>{t('syncRemoteFolder')}</span>
-                <input value={remote} onChange={(e) => setRemote(e.target.value)} placeholder="https://drive.google.com/drive/folders/…" autoComplete="off" spellCheck={false} maxLength={500} />
-                <small className="muted">{t('syncRemoteHint')}</small>
+                <span>{t(provider === 'm365' ? 'syncRemoteFolderM365' : 'syncRemoteFolder')}</span>
+                <input value={remote} onChange={(e) => setRemote(e.target.value)} placeholder={provider === 'm365' ? 'Documents/Work' : 'https://drive.google.com/drive/folders/…'} autoComplete="off" spellCheck={false} maxLength={500} />
+                <small className="muted">{t(provider === 'm365' ? 'syncRemoteHintM365' : 'syncRemoteHint')}</small>
               </label>
               <div className="actions left">
                 <button type="submit" className="primary" disabled={busy !== null || !local}>
-                  {t('syncConnect')}
+                  {t('syncConnect', { name: provider === 'm365' ? t('syncProviderM365') : t('syncProviderGoogle') })}
                 </button>
               </div>
             </form>

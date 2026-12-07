@@ -97,7 +97,8 @@ export interface SyncReportDto {
   errors: string[];
   deletionsHeld: boolean;
 }
-export interface GoogleSyncAdmin {
+export type SyncProvider = 'google' | 'm365';
+export interface SyncClientAdmin {
   configured: boolean;
   source: 'ui' | 'env' | 'none';
   redirectUri: string | null;
@@ -383,14 +384,15 @@ export const api = {
   addSubgroup: (id: string, groupId: string) => request<{ subgroup: SubgroupDto }>('POST', `/api/groups/${id}/subgroups`, { groupId }),
   removeSubgroup: (id: string, childId: string) => request<void>('DELETE', `/api/groups/${id}/subgroups/${childId}`),
   adminHost: () => request<HostStatus>('GET', '/api/admin/host'),
-  syncState: () => request<{ google: { available: boolean }; pairs: SyncPairDto[] }>('GET', '/api/sync'),
-  syncGoogleConnect: (localNodeId: string, remote: string) => request<{ url: string }>('POST', '/api/sync/google/connect', { localNodeId, remote }),
+  syncState: () => request<{ google: { available: boolean }; m365: { available: boolean }; pairs: SyncPairDto[] }>('GET', '/api/sync'),
+  syncConnect: (provider: SyncProvider, localNodeId: string, remote: string) => request<{ url: string }>('POST', `/api/sync/${provider}/connect`, { localNodeId, remote }),
   syncRun: (id: string) => request<{ report: SyncReportDto | null }>('POST', `/api/sync/pairs/${id}/run`),
   syncSetEnabled: (id: string, enabled: boolean) => request<void>('PATCH', `/api/sync/pairs/${id}`, { enabled }),
   syncRemove: (id: string) => request<void>('DELETE', `/api/sync/pairs/${id}`),
-  adminSyncGoogle: () => request<GoogleSyncAdmin>('GET', '/api/admin/sync/google'),
-  adminSaveSyncGoogle: (clientId: string, clientSecret: string) => request<GoogleSyncAdmin>('PUT', '/api/admin/sync/google', { clientId, clientSecret }),
-  adminResetSyncGoogle: () => request<GoogleSyncAdmin>('DELETE', '/api/admin/sync/google'),
+  adminSyncClient: (p: SyncProvider) => request<SyncClientAdmin>('GET', `/api/admin/sync/${p}`),
+  adminSaveSyncClient: (p: SyncProvider, clientId: string, clientSecret: string, tenant?: string) =>
+    request<SyncClientAdmin>('PUT', `/api/admin/sync/${p}`, { clientId, clientSecret, ...(tenant ? { tenant } : {}) }),
+  adminResetSyncClient: (p: SyncProvider) => request<SyncClientAdmin>('DELETE', `/api/admin/sync/${p}`),
   adminMail: () => request<MailAdminStatus>('GET', '/api/admin/mail'),
   adminSaveMail: (m: { host: string; port: number; user: string; password: string; from: string }) => request<MailAdminStatus>('PUT', '/api/admin/mail', m),
   adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),

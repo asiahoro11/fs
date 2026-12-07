@@ -1,45 +1,60 @@
 import { admin, all, one, run, totp, type Ctx, type User, AppError } from '@fs/core';
-import type { GoogleClient } from './google';
 
-const KEY = 'sync.google';
+export type ProviderId = 'google' | 'm365';
+export const PROVIDER_IDS: readonly ProviderId[] = ['google', 'm365'];
 
-/** Google OAuth client settings: saved in the admin console, else the environment. The secret is never sent back to a browser. */
-export async function loadGoogleClient(ctx: Ctx, env: Record<string, string | undefined> = {}): Promise<{ client: GoogleClient; source: 'ui' | 'env' } | undefined> {
-  const row = await one<{ value: string }>(ctx.db, 'SELECT value FROM settings WHERE key = ?', KEY);
+/** An OAuth client registered with the cloud provider. `tenant` is only used by Microsoft. */
+export interface OAuthClient {
+  clientId: string;
+  clientSecret: string;
+  tenant?: string;
+}
+const keyOf = (p: ProviderId) => `sync.${p}`;
+const ENV: Record<ProviderId, [string, string, string?]> = {
+  google: ['FS_GOOGLE_CLIENT_ID', 'FS_GOOGLE_CLIENT_SECRET'],
+  m365: ['FS_M365_CLIENT_ID', 'FS_M365_CLIENT_SECRET', 'FS_M365_TENANT'],
+};
+
+/** OAuth client settings: saved in the admin console, else the environment. The secret is never sent back to a browser. */
+export async function loadClient(ctx: Ctx, provider: ProviderId, env: Record<string, string | undefined> = {}): Promise<{ client: OAuthClient; source: 'ui' | 'env' } | undefined> {
+  const row = await one<{ value: string }>(ctx.db, 'SELECT value FROM settings WHERE key = ?', keyOf(provider));
   if (row) {
-    const v = JSON.parse(row.value) as { clientId: string; clientSecret: string };
-    return { client: { clientId: v.clientId, clientSecret: totp.decryptSecret(ctx, v.clientSecret) }, source: 'ui' };
+    const v = JSON.parse(row.value) as { clientId: string; clientSecret: string; tenant?: string };
+    return { client: { clientId: v.clientId, clientSecret: totp.decryptSecret(ctx, v.clientSecret), ...(v.tenant ? { tenant: v.tenant } : {}) }, source: 'ui' };
   }
-  if (env.FS_GOOGLE_CLIENT_ID && env.FS_GOOGLE_CLIENT_SECRET) {
-    return { client: { clientId: env.FS_GOOGLE_CLIENT_ID, clientSecret: env.FS_GOOGLE_CLIENT_SECRET }, source: 'env' };
+  const [idKey, secretKey, tenantKey] = ENV[provider];
+  if (env[idKey] && env[secretKey]) {
+    const tenant = tenantKey ? env[tenantKey] : undefined;
+    return { client: { clientId: env[idKey]!, clientSecret: env[secretKey]!, ...(tenant ? { tenant } : {}) }, source: 'env' };
   }
   return undefined;
 }
 
-const clean = (s: string, what: string, max: number): string => {
+const clean = (s: string, what: string, max: number, re = /[\u0000-\u001f\u007f\s]/): string => {
   const v = s.trim();
-  if (!v || v.length > max || /[\u0000-\u001f\u007f\s]/.test(v)) throw new AppError(400, 'invalid_sync_settings', `Invalid ${what}`);
+  if (!v || v.length > max || re.test(v)) throw new AppError(400, 'invalid_sync_settings', `Invalid ${what}`);
   return v;
 };
 
-export async function saveGoogleClient(ctx: Ctx, actor: User, input: GoogleClient): Promise<void> {
+export async function saveClient(ctx: Ctx, actor: User, provider: ProviderId, input: OAuthClient): Promise<void> {
   if (!actor.isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
   const clientId = clean(input.clientId, 'client ID', 300);
   const clientSecret = clean(input.clientSecret, 'client secret', 300);
+  const tenant = input.tenant?.trim() ? clean(input.tenant, 'tenant', 100, /[^\w.-]/) : undefined;
   await run(
     ctx.db,
     'INSERT INTO settings(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-    KEY,
-    JSON.stringify({ clientId, clientSecret: totp.encryptSecret(ctx, clientSecret) }),
+    keyOf(provider),
+    JSON.stringify({ clientId, clientSecret: totp.encryptSecret(ctx, clientSecret), ...(tenant ? { tenant } : {}) }),
     Date.now(),
   );
-  await admin.recordAudit(ctx, actor, 'sync.google_settings_update', null, { clientId });
+  await admin.recordAudit(ctx, actor, `sync.${provider}_settings_update`, null, { clientId });
 }
 
-export async function clearGoogleClient(ctx: Ctx, actor: User): Promise<void> {
+export async function clearClient(ctx: Ctx, actor: User, provider: ProviderId): Promise<void> {
   if (!actor.isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
-  await run(ctx.db, 'DELETE FROM settings WHERE key = ?', KEY);
-  await admin.recordAudit(ctx, actor, 'sync.google_settings_reset');
+  await run(ctx.db, 'DELETE FROM settings WHERE key = ?', keyOf(provider));
+  await admin.recordAudit(ctx, actor, `sync.${provider}_settings_reset`);
 }
 
 export interface PairRow {
