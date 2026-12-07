@@ -71,6 +71,16 @@ export class LdapAuthenticator {
     return c;
   }
 
+  /** Can the service account sign in? Used by the admin page's "test" button. Throws a message that never holds the password. */
+  async check(): Promise<void> {
+    const svc = await this.open().catch((e) => this.unavailable(e));
+    try {
+      if (this.cfg.bindDn) await svc.bind(this.cfg.bindDn, this.cfg.bindPassword!).catch((e) => this.unavailable(e));
+    } finally {
+      await svc.unbind().catch(() => {});
+    }
+  }
+
   /**
    * Verify a directory username + password. Steps: bind as the service account, find exactly one
    * user entry, then bind AS THAT USER with the supplied password (the only proof of the password).

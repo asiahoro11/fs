@@ -51,6 +51,11 @@ export class OidcClient {
     return this.discovered;
   }
 
+  /** Does the provider answer its discovery document with these settings? (the admin page's "test" button) */
+  async check(): Promise<void> {
+    await this.configuration();
+  }
+
   async begin(): Promise<{ url: string; pending: Pending }> {
     const config = await this.configuration();
     const verifier = client.randomPKCECodeVerifier();

@@ -82,6 +82,11 @@ export interface AgentGrant { id: string; label: string; level: AgentLevel; root
 export interface AgentChat { channel: string; chatId: string; grantId: string; label: string; createdAt: number }
 export interface AgentAudit { id: string; grantId: string | null; action: string; detail: string | null; outcome: string; at: number }
 export interface AgentPending { id: string; grantId: string; grantLabel: string; summary: string; expiresAt: number }
+export type SsoKind = 'oidc' | 'ldap';
+export interface OidcForm { label: string; issuer: string; clientId: string; clientSecret?: string; allowedDomains: string; requireVerifiedEmail: boolean; autoProvision: boolean; linkByEmail: boolean; adminClaim: string; adminValue: string }
+export interface LdapForm { label: string; preset: 'ad' | 'openldap' | 'custom'; url: string; startTls: boolean; allowInsecure: boolean; baseDn: string; bindDn: string; bindPassword?: string; userFilter: string; requiredGroupDn: string; adminGroupDn: string; caPem: string; rejectUnauthorized: boolean; autoProvision: boolean; linkByEmail: boolean }
+export interface SsoMethod { source: 'ui' | 'env' | 'none'; form: OidcForm | LdapForm | null; hasSecret: boolean }
+export interface SsoOverview { publicUrl: string; redirectUri: string | null; localLogin: boolean; oidc: SsoMethod; ldap: SsoMethod }
 export type AgentChannelName = 'telegram' | 'discord' | 'line' | 'ai';
 export interface AgentAdminSettings {
   channels: Record<AgentChannelName, { configured: boolean; source: 'file' | 'env' | 'none' }>;
@@ -430,6 +435,10 @@ export const api = {
   adminSaveMail: (m: { host: string; port: number; user: string; password: string; from: string }) => request<MailAdminStatus>('PUT', '/api/admin/mail', m),
   adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),
   adminTestMail: (to?: string) => request<void>('POST', '/api/admin/mail/test', to ? { to } : {}),
+  adminSso: () => request<SsoOverview>('GET', '/api/admin/sso'),
+  adminSsoSave: (kind: SsoKind, form: OidcForm | LdapForm) => request<SsoOverview>('PUT', `/api/admin/sso/${kind}`, form),
+  adminSsoClear: (kind: SsoKind) => request<SsoOverview>('DELETE', `/api/admin/sso/${kind}`),
+  adminSsoTest: (kind: SsoKind, form: OidcForm | LdapForm) => request<{ ok: true }>('POST', `/api/admin/sso/${kind}/test`, form),
   agentAdminSettings: () => request<AgentAdminSettings>('GET', '/api/agent/admin/settings'),
   agentAdminSave: (name: AgentChannelName, body: Record<string, string>) => request<AgentAdminSettings & { bot?: string }>('PUT', `/api/agent/admin/channels/${name}`, body),
   agentAdminClear: (name: AgentChannelName) => request<AgentAdminSettings>('DELETE', `/api/agent/admin/channels/${name}`),

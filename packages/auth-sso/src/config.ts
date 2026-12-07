@@ -58,7 +58,7 @@ export interface SsoConfig {
   oidc?: OidcConfig;
 }
 
-type Env = Record<string, string | undefined>;
+export type Env = Record<string, string | undefined>;
 
 const bool = (v: string | undefined, def: boolean, name: string): boolean => {
   if (v === undefined || v === '') return def;
@@ -66,12 +66,12 @@ const bool = (v: string | undefined, def: boolean, name: string): boolean => {
   if (v === 'false') return false;
   throw new Error(`${name} must be "true" or "false"`);
 };
-const list = (v: string | undefined): string[] =>
+export const list = (v: string | undefined): string[] =>
   (v ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-const num = (v: string | undefined, def: number, name: string): number => {
+export const num = (v: string | undefined, def: number, name: string): number => {
   if (v === undefined || v === '') return def;
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) throw new Error(`${name} must be a positive number`);
@@ -107,7 +107,7 @@ const PRESETS = {
   },
 } as const;
 
-function ldapFromEnv(env: Env): LdapConfig | undefined {
+export function ldapFromEnv(env: Env): LdapConfig | undefined {
   const url = env.FS_LDAP_URL;
   if (!url) return undefined;
   const presetName = env.FS_LDAP_PRESET ?? 'openldap';
@@ -135,7 +135,7 @@ function ldapFromEnv(env: Env): LdapConfig | undefined {
     label: env.FS_LDAP_LABEL || (presetName === 'ad' ? 'Windows account' : 'Directory account'),
     url,
     startTls,
-    caPem: ca ? readFileSync(ca, 'utf8') : undefined,
+    caPem: ca ? readFileSync(ca, 'utf8') : env.FS_LDAP_CA_PEM?.trim() || undefined, // a file, or the certificate typed into the admin page
     rejectUnauthorized: bool(env.FS_LDAP_TLS_REJECT_UNAUTHORIZED, true, 'FS_LDAP_TLS_REJECT_UNAUTHORIZED'),
     bindDn,
     bindPassword,
@@ -155,7 +155,7 @@ function ldapFromEnv(env: Env): LdapConfig | undefined {
   };
 }
 
-function oidcFromEnv(env: Env): OidcConfig | undefined {
+export function oidcFromEnv(env: Env): OidcConfig | undefined {
   const issuer = env.FS_OIDC_ISSUER;
   if (!issuer) return undefined;
   const allowInsecureHttp = bool(env.FS_OIDC_ALLOW_INSECURE_HTTP, false, 'FS_OIDC_ALLOW_INSECURE_HTTP');

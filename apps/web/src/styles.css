@@ -1435,3 +1435,23 @@ button.danger-text {
 .fpick .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
 .mail-card .agent-head { display: flex; align-items: center; gap: 10px; }
 .mail-card .agent-head h2 { margin: 0; }
+
+/* Sign-in settings: a list of methods, each opens its own page */
+.sso-list { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.sso-row { display: flex; align-items: center; gap: 0.85rem; width: 100%; padding: 0.8rem 0.9rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); text-align: start; font: inherit; }
+button.sso-row { cursor: pointer; }
+button.sso-row:hover { background: var(--surface-2); border-color: var(--accent); }
+.sso-row.static { cursor: default; }
+.sso-icon { font-size: 1.4rem; line-height: 1; }
+.sso-main { display: grid; gap: 0.15rem; flex: 1; min-width: 0; }
+.sso-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sso-go { font-size: 1.4rem; color: var(--muted); }
+.badge.ok { background: var(--accent-soft); color: var(--accent); }
+.link-back { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; justify-self: start; }
+.link-back:hover { text-decoration: underline; }
+.copy-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.copy-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 0.4rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.check-field > span { display: flex; align-items: center; gap: 0.4rem; }
+details.adv { border-top: 1px solid var(--border); padding-top: 0.6rem; display: grid; gap: 0.75rem; }
+details.adv summary { cursor: pointer; color: var(--muted); }
+textarea.mono, input.mono { font-family: ui-monospace, Menlo, monospace; font-size: 0.85rem; }

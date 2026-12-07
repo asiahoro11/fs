@@ -6,7 +6,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp, createContext, defaultConfig, disabledRateLimits, files, notifyAdminsOfSignup, notifyOnApproval, uploads, type MailSender } from '@fs/core';
 import { createMailer } from './mail';
-import { ssoPluginFromEnv } from '@fs/auth-sso';
+import { ssoPluginLive } from '@fs/auth-sso';
 import { officePluginFromEnv } from '@fs/onlyoffice';
 import { syncPlugin } from '@fs/cloud-sync';
 import { adminPlugin, agentPlugin, createAgentRuntime, initAgentSchema, mcpPlugin, notifyAdminsInChat } from '@fs/agent';
@@ -37,11 +37,8 @@ const blobs = storage === 's3' ? (await import('@fs/storage-s3')).s3BlobStoreFro
 console.log(`blob storage: ${storage}${storage === 's3' ? ` (bucket ${process.env.FS_S3_BUCKET})` : ''}`);
 
 // LDAP / Active Directory and OIDC sign-in (see docs/SSO.md). A bad configuration stops the server at startup.
-const sso = ssoPluginFromEnv(process.env);
-if (!sso && !config.localLogin) {
-  throw new Error('FS_LOCAL_LOGIN=false but no LDAP/OIDC sign-in is configured: nobody could log in');
-}
-if (sso) console.log(`single sign-on enabled (local password login ${config.localLogin ? 'also on' : 'OFF'})`);
+// Always installed: the methods come from these variables and from what an administrator saves in the web app (Admin > Advanced > Sign-in).
+const sso = ssoPluginLive(process.env);
 
 // OnlyOffice Docs: edit .docx/.xlsx/.pptx in the browser (see docs/ONLYOFFICE.md). Needs a Document Server you run.
 const office = officePluginFromEnv(process.env);
@@ -56,6 +53,15 @@ try {
   process.exit(1);
 }
 console.log(`database: ${ctx.db.dialect === 'postgres' ? 'PostgreSQL' : `SQLite (${config.dbPath})`}`);
+// Load the sign-in settings now, so a bad value stops the server at startup (as before) and not at the first login.
+try {
+  const ssoOn = await sso.active(ctx);
+  if (!ssoOn && !config.localLogin) throw new Error('FS_LOCAL_LOGIN=false but no LDAP/OIDC sign-in is configured: nobody could log in');
+  if (ssoOn) console.log(`single sign-on enabled (local password login ${config.localLogin ? 'also on' : 'OFF'})`);
+} catch (err) {
+  console.error(`Sign-in settings: ${(err as Error).message}`);
+  process.exit(1);
+}
 // Mail (optional): tell people when their sign-up is approved, and let them reset a password. Settings come from the
 // admin console (saved in the database), else the private file ~/.fs-smtp, else the environment (see mail.ts), and can
 // be changed while running. FS_PUBLIC_URL is the address put in the messages.

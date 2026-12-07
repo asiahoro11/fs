@@ -1,41 +1,12 @@
-import { useEffect, useState } from 'react';
-import { api, type AuthProviders } from './api';
+import { useState } from 'react';
 import { extraAdvancedSections } from './advancedSections';
 import { useFeatures } from './features';
 import { useT } from './i18n';
 import { AgentSettings } from './AgentSettings';
 import { CloudSyncTab } from './CloudSyncTab';
 import { MailTab } from './MailTab';
+import { SsoSettings } from './SsoSettings';
 import { SyncAdminTab } from './SyncAdminTab';
-
-/** Read-only status of the sign-in providers. They are configured on the server (environment / file) for now. */
-function SignInProviders() {
-  const { t } = useT();
-  const [p, setP] = useState<AuthProviders | null>(null);
-  useEffect(() => void api.authProviders().then(setP).catch(() => setP({ local: true, registration: false, providers: [] })), []);
-  if (!p) return <p className="muted pad">{t('loading')}</p>;
-  const rows = [
-    { key: 'local', label: t('advLocal'), on: p.local },
-    { key: 'oidc', label: t('advOidc'), on: p.providers.some((x) => x.type === 'oidc') },
-    { key: 'ldap', label: t('advLdap'), on: p.providers.some((x) => x.type === 'ldap') },
-  ];
-  return (
-    <div className="admin-mail">
-      <section className="mail-card">
-        <h2>{t('advSignInTitle')}</h2>
-        <p className="muted small">{t('advSignInNote')}</p>
-        <ul className="mail-prio">
-          {rows.map((r) => (
-            <li key={r.key} className={r.on ? 'current' : undefined}>
-              <span>{r.label}</span>
-              <span className="badge">{r.on ? t('advEnabled') : t('advNotConfigured')}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
-  );
-}
 
 /** Admin "Advanced" page: server-level settings in one place (outgoing mail, single sign-on, and any section a build registers). */
 export function AdvancedTab() {
@@ -43,7 +14,7 @@ export function AdvancedTab() {
   const features = useFeatures();
   const sections = [
     { id: 'smtp', label: t('adminMail'), Component: MailTab },
-    { id: 'sso', label: t('advSignIn'), Component: SignInProviders },
+    { id: 'sso', label: t('advSignIn'), Component: SsoSettings },
     { id: 'gsync', label: t('advGoogleSync'), Component: () => <CloudSyncTab provider="google" /> },
     { id: 'msync', label: t('advM365Sync'), Component: () => <CloudSyncTab provider="m365" /> },
     ...(features.sync ? [{ id: 'syncall', label: t('advSyncAll'), Component: SyncAdminTab }] : []),

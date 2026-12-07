@@ -16,6 +16,23 @@ OIDC single logout. Logging out of `fs` ends only the `fs` session.
 > against a real Active Directory, Entra tenant, Okta or Keycloak by the authors. Use the checklist at the end
 > before relying on it.
 
+## Setting it up in the web app
+
+As an administrator open **Admin > Advanced > Sign-in (SSO / OAuth)**. The page lists the ways people can sign in; click
+**OAuth / OpenID Connect** or **LDAP / Active Directory** to open its settings page (pick Google, Microsoft or Keycloak to
+fill in the issuer address, copy the redirect URI to the provider's console, press **Test**, then **Save**). Changes apply at once,
+without a restart.
+
+* What you save there **replaces** the matching `FS_OIDC_*` / `FS_LDAP_*` variables for that method; removing it brings the
+  variables back. Client secrets and the LDAP service-account password are stored encrypted and are never shown again
+  (leave the field empty to keep the saved one).
+* The page applies the same checks as the variables below, so every rule in this document holds for both.
+* `FS_PUBLIC_URL` (and, for production, `https`) must still be set on the server: it builds the redirect URI.
+* If password sign-in is off (`FS_LOCAL_LOGIN=false`) the last remaining method cannot be removed from the page.
+* `FS_SSO_ADMIN_EMAILS` and `FS_SSO_SESSION_HOURS` stay server settings.
+
+The variables below remain fully supported (Docker, Kubernetes, config management).
+
 ## How people are matched to accounts (read this first)
 
 * A person is identified by an **immutable id from the provider** — the OIDC `sub`, or the LDAP `objectGUID`
