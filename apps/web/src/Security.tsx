@@ -312,12 +312,12 @@ function LoginIdForm({ user }: { user: User }) {
       <label className="field">
         <span>{t('loginIdOptional')}</span>
         <span className="inline-form">
-          <input value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={32} />
-          <button type="submit" disabled={busy || value.trim().toLowerCase() === saved}>
+          <input value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={32} disabled={!!saved} />
+          <button type="submit" disabled={busy || !!saved || !value.trim()}>
             {t('save')}
           </button>
         </span>
-        <small className="muted">{t('loginIdHint')}</small>
+        <small className="muted">{saved ? t('loginIdLocked') : t('loginIdHintOnce')}</small>
       </label>
     </form>
   );

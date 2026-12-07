@@ -85,8 +85,14 @@ export function uniqueError(err: unknown): AppError {
 /** Set or clear (null) an account's own sign-in ID. */
 export async function setUsername(ctx: Ctx, userId: string, raw: string | null): Promise<string | null> {
   const username = parseUsername(raw);
+  // A person may choose their ID once; changing or removing it afterwards is for an administrator (PATCH /api/admin/users/:id).
+  const current = await one<{ username: string | null }>(ctx.db, 'SELECT username FROM users WHERE id = ?', userId);
+  if (current?.username) {
+    if (username === current.username) return username;
+    throw new AppError(403, 'username_locked', 'Your sign-in ID is already set; ask an administrator to change it');
+  }
   try {
-    await run(ctx.db, 'UPDATE users SET username = ? WHERE id = ?', username, userId);
+    await run(ctx.db, 'UPDATE users SET username = ? WHERE id = ? AND username IS NULL', username, userId);
   } catch (err) {
     if (isUniqueViolation(err)) throw uniqueError(err);
     throw err;
