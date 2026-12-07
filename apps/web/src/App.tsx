@@ -170,11 +170,12 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
   const held = useRecoveryCount(!!features.office);
   const path = usePath();
   const route = parse(path);
-  const items: Array<{ to: string; label: string; icon: IconName; active: boolean }> = [
+  const items: Array<{ to: string; label: string; icon: IconName; active: boolean; external?: boolean }> = [
     { to: '/', label: t('myFiles'), icon: 'folder', active: route.page === 'folder' },
     { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared' },
     { to: '/groups', label: t('groups'), icon: 'group', active: route.page === 'groups' },
     { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash' },
+    ...(features.agent ? [{ to: '/agent', label: t('agentNav'), icon: 'code' as IconName, active: false, external: true }] : []),
     ...(held > 0 ? [{ to: '/recovery', label: `${t('recovery')} (${held})`, icon: 'alert' as IconName, active: route.page === 'recovery' }] : []),
     ...(user.isAdmin ? [{ to: '/admin', label: t('admin'), icon: 'settings' as IconName, active: route.page === 'admin' }] : []),
   ];
@@ -191,6 +192,7 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
               href={i.to}
               aria-current={i.active ? 'page' : undefined}
               onClick={(e) => {
+                if (i.external) return; // a page of its own: let the browser load it
                 e.preventDefault();
                 navigate(i.to);
               }}

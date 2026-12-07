@@ -9,6 +9,7 @@ import { createMailer } from './mail';
 import { ssoPluginFromEnv } from '@fs/auth-sso';
 import { officePluginFromEnv } from '@fs/onlyoffice';
 import { syncPlugin } from '@fs/cloud-sync';
+import { adminPlugin, agentPlugin, createAgentRuntime, initAgentSchema, mcpPlugin, notifyAdminsInChat } from '@fs/agent';
 
 const config = defaultConfig({
   dataDir: process.env.FS_DATA_DIR ?? './data',
@@ -69,10 +70,22 @@ const sendMail: MailSender = async (m) => {
 };
 notifyOnApproval(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
 notifyAdminsOfSignup(ctx, sendMail, { publicUrl: process.env.FS_PUBLIC_URL });
+// AI agent: phone chat (Telegram, Discord, LINE) and outside AIs over MCP, working under per-folder grants (see docs/AGENT.md).
+// It stays idle until a chat app is configured (environment, or Admin > AI assistant) or someone creates an MCP key.
+await initAgentSchema(ctx);
+const agent = createAgentRuntime({ ctx, env: process.env });
+notifyAdminsInChat(ctx, agent.notifyUser); // new sign-up requests also reach administrators in their paired chats
 // Two-way sync with Google Drive. People connect from the sidebar once an administrator has added the OAuth client
 // (Admin > Advanced, or FS_GOOGLE_CLIENT_ID / FS_GOOGLE_CLIENT_SECRET). FS_SYNC_INTERVAL_MIN = minutes between runs (0 = manual only).
 const cloudSync = syncPlugin({ env: process.env, intervalMs: Number(process.env.FS_SYNC_INTERVAL_MIN ?? 5) * 60_000 });
-const app = createApp(ctx, [sso, office, cloudSync].filter((p): p is NonNullable<typeof p> => !!p));
+const app = createApp(ctx, [
+  sso,
+  office,
+  cloudSync,
+  agentPlugin({ status: agent.status, lineWebhook: agent.lineWebhook }),
+  mcpPlugin(),
+  adminPlugin({ env: process.env, onChannelsChanged: agent.reload, agentError: agent.error }),
+].filter((p): p is NonNullable<typeof p> => !!p));
 
 // Discard abandoned resumable uploads (on start, then hourly).
 const sweep = () => uploads.sweepUploads(ctx).catch((err) => console.error('upload sweep failed', err));
@@ -108,3 +121,6 @@ const server = serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? '12
 });
 // Large uploads can legitimately take longer than Node's default 5 minute request timeout.
 (server as Server).requestTimeout = 0;
+
+// AI agent: start the chat apps (Telegram long-polls and Discord keeps a WebSocket, neither needs a public address; LINE is the webhook route).
+agent.reload();

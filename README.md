@@ -5,7 +5,9 @@ TypeScript, SQLite (built-in `node:sqlite`, no native modules) or PostgreSQL, pl
 
 **繁體中文：[說明](README.zh-TW.md) · [使用手冊（含圖片）](docs/MANUAL.md)**  
 **Installing on a server (繁體中文): [docs/INSTALL.md](docs/INSTALL.md)**  
-**Docker (繁體中文; includes OnlyOffice, PostgreSQL, HTTPS): [docs/DOCKER.md](docs/DOCKER.md)**
+**Docker (繁體中文; includes OnlyOffice, PostgreSQL, HTTPS): [docs/DOCKER.md](docs/DOCKER.md)**  
+**AI assistant (Telegram / Discord / LINE chat, MCP for outside AIs), 繁體中文: [docs/AGENT.md](docs/AGENT.md)**  
+**Cloud sync (Google Drive, OneDrive), 繁體中文: [docs/GOOGLE-SYNC.md](docs/GOOGLE-SYNC.md), [docs/M365-SYNC.md](docs/M365-SYNC.md)**
 
 ```bash
 npm install

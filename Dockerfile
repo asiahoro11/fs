@@ -11,7 +11,9 @@ FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
+COPY packages/agent/package.json packages/agent/
 COPY packages/auth-sso/package.json packages/auth-sso/
+COPY packages/cloud-sync/package.json packages/cloud-sync/
 COPY packages/onlyoffice/package.json packages/onlyoffice/
 COPY packages/storage-s3/package.json packages/storage-s3/
 COPY apps/server/package.json apps/server/

@@ -10,6 +10,10 @@ export type EditorKind = 'text' | 'office';
 /** Optional capabilities the server advertises (GET /api/me). `office` is present when OnlyOffice is configured. */
 export interface Features {
   office?: { edit: string[]; view: string[] };
+  /** The AI agent is installed: people manage their agent access at /agent. */
+  agent?: boolean;
+  /** Administrator: connection settings for the chat apps and AI at /agent/admin. */
+  agentAdmin?: boolean;
 }
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico']);
