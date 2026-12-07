@@ -112,6 +112,18 @@ export interface SyncReportDto {
   deletionsHeld: boolean;
 }
 export type SyncProvider = 'google' | 'm365';
+export interface SyncState {
+  google: { available: boolean };
+  m365: { available: boolean };
+  /** May this person use cloud sync (an administrator can limit it to some groups)? */
+  allowed: boolean;
+  restricted: boolean;
+  /** The groups a connected folder can be shared with. */
+  shareGroups: Array<{ id: string; name: string }>;
+  pairs: SyncPairDto[];
+}
+export interface SyncAccess { groupIds: string[]; groups: Array<{ id: string; name: string }> }
+export interface SyncPairAdmin { id: string; provider: SyncProvider; user: string; email: string; folder: string; enabled: boolean; lastRunAt: number | null; lastError: string | null; items: number; running: boolean }
 export interface SyncClientAdmin {
   configured: boolean;
   source: 'ui' | 'env' | 'none';
@@ -398,8 +410,12 @@ export const api = {
   addSubgroup: (id: string, groupId: string) => request<{ subgroup: SubgroupDto }>('POST', `/api/groups/${id}/subgroups`, { groupId }),
   removeSubgroup: (id: string, childId: string) => request<void>('DELETE', `/api/groups/${id}/subgroups/${childId}`),
   adminHost: () => request<HostStatus>('GET', '/api/admin/host'),
-  syncState: () => request<{ google: { available: boolean }; m365: { available: boolean }; pairs: SyncPairDto[] }>('GET', '/api/sync'),
-  syncConnect: (provider: SyncProvider, localNodeId: string, remote: string) => request<{ url: string }>('POST', `/api/sync/${provider}/connect`, { localNodeId, remote }),
+  syncState: () => request<SyncState>('GET', '/api/sync'),
+  syncConnect: (provider: SyncProvider, localNodeId: string, remote: string, share?: { groupId: string; role: 'viewer' | 'editor' }) =>
+    request<{ url: string }>('POST', `/api/sync/${provider}/connect`, { localNodeId, remote, ...(share ? { shareGroupId: share.groupId, shareRole: share.role } : {}) }),
+  adminSyncAccess: () => request<SyncAccess>('GET', '/api/admin/sync-access'),
+  adminSaveSyncAccess: (groupIds: string[]) => request<SyncAccess>('PUT', '/api/admin/sync-access', { groupIds }),
+  adminSyncPairs: () => request<{ pairs: SyncPairAdmin[] }>('GET', '/api/admin/sync-pairs'),
   syncRun: (id: string) => request<{ report: SyncReportDto | null }>('POST', `/api/sync/pairs/${id}/run`),
   syncSetEnabled: (id: string, enabled: boolean) => request<void>('PATCH', `/api/sync/pairs/${id}`, { enabled }),
   syncRemove: (id: string) => request<void>('DELETE', `/api/sync/pairs/${id}`),

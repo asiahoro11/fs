@@ -12,6 +12,8 @@ export interface Features {
   office?: { edit: string[]; view: string[] };
   /** The AI agent is installed: people manage their agent access at /agent. */
   agent?: boolean;
+  /** Cloud sync (Google Drive / OneDrive) is installed. */
+  sync?: boolean;
   /** Administrator: connection settings for the chat apps and AI at /agent/admin. */
   agentAdmin?: boolean;
 }

@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { AppError, auth, files, totp, type Ctx, type Plugin, type User } from '@fs/core';
+import { AppError, admin, auth, files, groups, requireRole, totp, type Ctx, type Plugin, type User } from '@fs/core';
 import { createPair, syncPair, type SyncReport } from './engine';
 import { GoogleDriveProvider, exchangeGoogleCode, googleAuthUrl } from './google';
 import { M365Provider, exchangeM365Code, m365AuthUrl } from './m365';
 import type { CloudProvider } from './provider';
-import { PROVIDER_IDS, clearClient, getPairRow, listPairRows, loadClient, parseDriveFolder, saveClient, type OAuthClient, type PairRow, type ProviderId } from './store';
+import { PROVIDER_IDS, clearClient, getPairRow, listAllPairs, listPairRows, loadAccessGroups, loadClient, mayUseSync, parseDriveFolder, saveAccessGroups, saveClient, type OAuthClient, type PairRow, type ProviderId } from './store';
 
 interface Creds {
   refreshToken: string;
@@ -71,7 +71,7 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
   const env = opts.env ?? {};
   const f = opts.fetch ?? fetch;
   /** Authorisations in progress: state -> who started it and for which folder. In memory is enough: they last minutes. */
-  const pending = new Map<string, { provider: ProviderId; userId: string; localNodeId: string; remote: string; expires: number }>();
+  const pending = new Map<string, { provider: ProviderId; userId: string; localNodeId: string; remote: string; share?: { groupId: string; role: 'viewer' | 'editor' }; expires: number }>();
   const running = new Set<string>();
 
   const redirectUri = (ctx: Ctx, p: ProviderId) => (ctx.config.publicUrl ? `${ctx.config.publicUrl.replace(/\/$/, '')}/api/sync/${p}/callback` : null);
@@ -96,6 +96,7 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
       try {
         const user = await auth.userById(ctx, row.user_id);
         if (!user) throw new Error('The account is disabled');
+        if (!(await mayUseSync(ctx, user))) throw new Error('Cloud sync is not allowed for this account');
         return await syncPair(ctx, user, { id: row.id, userId: row.user_id, localNodeId: row.local_node_id, remoteRoot: row.remote_root }, await providerFor(ctx, row));
       } catch (e) {
         await ctx.db.query('UPDATE sync_pairs SET last_run_at = ?, last_error = ? WHERE id = ?', [Date.now(), (e as Error).message.slice(0, 300), id]);
@@ -133,6 +134,7 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
           const uri = redirectUri(ctx, pid);
           const user = await auth.userById(ctx, st.userId);
           if (!g || !uri || !user) return back('error');
+          if (!(await mayUseSync(ctx, user))) return back('error');
           let creds = await def.exchange(g.client, uri, code, f);
           // Some clouds roll the refresh token on every refresh: what gets saved must be the newest one.
           const cloud = def.make(g.client, creds, f, async (c) => void (creds = c));
@@ -143,6 +145,7 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
           if (!remoteRoot) remoteRoot = (await cloud.mkdir('root', def.newFolderName(local.name))).id;
           else await cloud.list(remoteRoot); // fails here, not at the first run, if the folder is wrong
           const pair = await createPair(ctx, user, { provider: pid, localNodeId: st.localNodeId, remoteRoot, credentials: totp.encryptSecret(ctx, JSON.stringify(creds)) });
+          if (st.share) await groups.grantToGroup(ctx, user, st.localNodeId, st.share.groupId, st.share.role);
           void runPair(ctx, pair.id).catch(() => undefined); // first sync in the background; errors are kept on the pair
           return back('connected');
         } catch (e) {
@@ -153,6 +156,7 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
     },
 
     setup(ctx: Ctx, app: App) {
+      ctx.features.sync = true;
       const adminOnly = (c: { get(k: 'user'): User }) => {
         const u = c.get('user');
         if (!u.isAdmin) throw new AppError(403, 'forbidden', 'Admin only');
@@ -177,11 +181,34 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
         return c.json(await clientStatus(p));
       });
 
+      // ---- admin: who may use cloud sync, and everybody's connections
+      const accessView = async (u: User) => ({ groupIds: await loadAccessGroups(ctx), groups: (await admin.listGroups(ctx, u)).map((g) => ({ id: g.id, name: g.name })) });
+      app.get('/api/admin/sync-access', async (c) => c.json(await accessView(adminOnly(c))));
+      app.put('/api/admin/sync-access', async (c) => {
+        const u = adminOnly(c);
+        await saveAccessGroups(ctx, u, (await readJson(c, z.object({ groupIds: z.array(z.string().max(100)).max(100) }))).groupIds);
+        return c.json(await accessView(u));
+      });
+      app.get('/api/admin/sync-pairs', async (c) => {
+        adminOnly(c);
+        const rows = await listAllPairs(ctx);
+        return c.json({
+          pairs: rows.map((r) => ({ id: r.id, provider: r.provider, user: r.user_name || r.user_email, email: r.user_email, folder: r.local_name, enabled: !!r.enabled, lastRunAt: r.last_run_at, lastError: r.last_error, items: r.items, running: running.has(r.id) })),
+        });
+      });
+
       // ---- people: their connections
       app.get('/api/sync', async (c) => {
         const user = c.get('user');
         const rows = await listPairRows(ctx, user.id);
+        const restricted = await loadAccessGroups(ctx);
+        const allowed = await mayUseSync(ctx, user, restricted);
+        // The groups a connected folder can be shared with: the person's own, and only the permitted ones when sync is limited to groups.
+        const shareGroups = allowed ? (await groups.listGroups(ctx, user)).filter((g) => restricted.length === 0 || restricted.includes(g.id)).map((g) => ({ id: g.id, name: g.name })) : [];
         return c.json({
+          allowed,
+          restricted: restricted.length > 0,
+          shareGroups,
           google: { available: !!(await loadClient(ctx, 'google', env)) && !!redirectUri(ctx, 'google') },
           m365: { available: !!(await loadClient(ctx, 'm365', env)) && !!redirectUri(ctx, 'm365') },
           pairs: rows.map((r) => ({
@@ -203,20 +230,36 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
         const user = c.get('user');
         const pid = parseProvider(c.req.param('provider'));
         const def = DEFS[pid];
-        const { localNodeId, remote } = await readJson(c, z.object({ localNodeId: z.string(), remote: z.string().max(500).optional() }));
+        const { localNodeId, remote, shareGroupId, shareRole } = await readJson(c, z.object({ localNodeId: z.string(), remote: z.string().max(500).optional(), shareGroupId: z.string().max(100).optional(), shareRole: z.enum(['viewer', 'editor']).optional() }));
+        const restricted = await loadAccessGroups(ctx);
+        if (!(await mayUseSync(ctx, user, restricted))) throw new AppError(403, 'sync_not_allowed', 'Cloud sync is not available for your account');
         const g = await loadClient(ctx, pid, env);
         const uri = redirectUri(ctx, pid);
         if (!g) throw new AppError(409, 'sync_not_configured', 'Ask an administrator to set up this cloud first');
         if (!uri) throw new AppError(409, 'public_url_missing', 'The server needs FS_PUBLIC_URL to connect a cloud');
         const node = await files.getNode(ctx, user, localNodeId);
         if (node.type !== 'folder') throw new AppError(400, 'not_a_folder');
+        // Sharing the synced folder with a group (only its owner can share it). When sync is limited to groups, the folder must go to one of them.
+        let share: { groupId: string; role: 'viewer' | 'editor' } | undefined;
+        if (shareGroupId) {
+          await requireRole(ctx, user.id, localNodeId, 'owner');
+          const mine = (await groups.listGroups(ctx, user)).filter((x) => restricted.length === 0 || restricted.includes(x.id));
+          if (!mine.some((x) => x.id === shareGroupId)) throw new AppError(400, 'invalid_group', 'Choose one of your groups that may use cloud sync');
+          share = { groupId: shareGroupId, role: shareRole ?? 'viewer' };
+        } else if (restricted.length > 0 && !user.isAdmin && (await requireRole(ctx, user.id, localNodeId, 'owner').then(() => true, () => false))) {
+          throw new AppError(400, 'share_group_required', 'Choose the group this folder is shared with');
+        }
         for (const [k, v] of pending) if (v.expires < Date.now()) pending.delete(k);
         const state = randomBytes(24).toString('base64url');
-        pending.set(state, { provider: pid, userId: user.id, localNodeId, remote: def.parseRemote(remote ?? ''), expires: Date.now() + STATE_TTL });
+        pending.set(state, { provider: pid, userId: user.id, localNodeId, remote: def.parseRemote(remote ?? ''), ...(share ? { share } : {}), expires: Date.now() + STATE_TTL });
         return c.json({ url: def.authUrl(g.client, uri, state) });
       });
 
+      const needAllowed = async (u: User) => {
+        if (!(await mayUseSync(ctx, u))) throw new AppError(403, 'sync_not_allowed', 'Cloud sync is not available for your account');
+      };
       app.patch('/api/sync/pairs/:id', async (c) => {
+        await needAllowed(c.get('user'));
         const row = await ownPair(ctx, c.get('user'), c.req.param('id'));
         const { enabled } = await readJson(c, z.object({ enabled: z.boolean() }));
         await ctx.db.query('UPDATE sync_pairs SET enabled = ? WHERE id = ?', [enabled ? 1 : 0, row.id]);
@@ -228,6 +271,7 @@ export function syncPlugin(opts: SyncPluginOptions = {}): Plugin {
         return c.body(null, 204);
       });
       app.post('/api/sync/pairs/:id/run', async (c) => {
+        await needAllowed(c.get('user'));
         const row = await ownPair(ctx, c.get('user'), c.req.param('id'));
         if (running.has(row.id)) throw new AppError(409, 'sync_running', 'A sync is already running');
         const report = await runPair(ctx, row.id).catch((e) => {

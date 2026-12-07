@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type NodeDto, type SyncPairDto, type SyncProvider } from './api';
+import { api, type SyncPairDto, type SyncProvider, type SyncState } from './api';
+import { FolderPicker, type PickedFolder } from './FolderPicker';
 import { formatDate } from './format';
 import { useT } from './i18n';
 import { ConfirmDialog, Modal, useToast } from './ui';
@@ -8,10 +9,11 @@ import { ConfirmDialog, Modal, useToast } from './ui';
 export function SyncDialog({ onClose }: { onClose: () => void }) {
   const { t, err } = useT();
   const toast = useToast();
-  const [state, setState] = useState<{ google: { available: boolean }; m365: { available: boolean }; pairs: SyncPairDto[] } | null>(null);
+  const [state, setState] = useState<SyncState | null>(null);
   const [provider, setProvider] = useState<SyncProvider>('google');
-  const [folders, setFolders] = useState<NodeDto[]>([]);
-  const [local, setLocal] = useState('');
+  const [picked, setPicked] = useState<PickedFolder | null>(null);
+  const [shareGroup, setShareGroup] = useState('');
+  const [shareRole, setShareRole] = useState<'viewer' | 'editor'>('viewer');
   const [remote, setRemote] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<SyncPairDto | null>(null);
@@ -20,18 +22,11 @@ export function SyncDialog({ onClose }: { onClose: () => void }) {
     () => api.syncState().then(setState).catch((e) => toast(err(e), 'error')),
     [], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  useEffect(() => void load(), [load]);
+  // When sync is limited to groups the folder has to go to one of them: start on the first.
   useEffect(() => {
-    void load();
-    api
-      .me()
-      .then((r) => api.children(r.user.rootId))
-      .then((r) => {
-        const f = r.children.filter((c) => c.type === 'folder');
-        setFolders(f);
-        setLocal(f[0]?.id ?? '');
-      })
-      .catch(() => undefined);
-  }, [load]);
+    if (state?.restricted && !shareGroup && state.shareGroups[0]) setShareGroup(state.shareGroups[0].id);
+  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
   // Start on a cloud the administrator has actually enabled.
   useEffect(() => {
     if (state && !state[provider].available) setProvider(state.google.available ? 'google' : 'm365');
@@ -97,16 +92,17 @@ export function SyncDialog({ onClose }: { onClose: () => void }) {
           )}
 
           <h2>{t('syncAddTitle')}</h2>
-          {!state.google.available && !state.m365.available ? (
+          {!state.allowed ? (
+            <p className="muted" role="note">{t('syncNotAllowed')}</p>
+          ) : !state.google.available && !state.m365.available ? (
             <p className="muted" role="note">{t('syncUnavailable')}</p>
-          ) : folders.length === 0 ? (
-            <p className="muted">{t('syncNoFolder')}</p>
           ) : (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void act('connect', async () => {
-                  const r = await api.syncConnect(provider, local, remote);
+                  if (!picked) return;
+                  const r = await api.syncConnect(provider, picked.id, remote, shareGroup ? { groupId: shareGroup, role: shareRole } : undefined);
                   window.location.assign(r.url); // Google's consent page; it sends the person back here
                 });
               }}
@@ -118,23 +114,38 @@ export function SyncDialog({ onClose }: { onClose: () => void }) {
                   {state.m365.available && <option value="m365">{t('syncProviderM365')}</option>}
                 </select>
               </label>
-              <label className="field">
+              <div className="field">
                 <span>{t('syncLocalFolder')}</span>
-                <select value={local} onChange={(e) => setLocal(e.target.value)}>
-                  {folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
+                <FolderPicker value={picked} onChange={setPicked} />
+              </div>
+              <label className="field">
+                <span>{t('syncShareWith')}</span>
+                <select value={shareGroup} onChange={(e) => setShareGroup(e.target.value)}>
+                  {!state.restricted && <option value="">{t('syncShareNone')}</option>}
+                  {state.shareGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
                     </option>
                   ))}
                 </select>
+                <small className="muted">{t(state.restricted ? 'syncShareRequired' : 'syncShareHint')}</small>
               </label>
+              {shareGroup && (
+                <label className="field">
+                  <span>{t('syncShareRole')}</span>
+                  <select value={shareRole} onChange={(e) => setShareRole(e.target.value as 'viewer' | 'editor')}>
+                    <option value="viewer">{t('syncRoleViewer')}</option>
+                    <option value="editor">{t('syncRoleEditor')}</option>
+                  </select>
+                </label>
+              )}
               <label className="field">
                 <span>{t(provider === 'm365' ? 'syncRemoteFolderM365' : 'syncRemoteFolder')}</span>
                 <input value={remote} onChange={(e) => setRemote(e.target.value)} placeholder={provider === 'm365' ? 'Documents/Work' : 'https://drive.google.com/drive/folders/…'} autoComplete="off" spellCheck={false} maxLength={500} />
                 <small className="muted">{t(provider === 'm365' ? 'syncRemoteHintM365' : 'syncRemoteHint')}</small>
               </label>
               <div className="actions left">
-                <button type="submit" className="primary" disabled={busy !== null || !local}>
+                <button type="submit" className="primary" disabled={busy !== null || !picked || (state.restricted && !shareGroup)}>
                   {t('syncConnect', { name: provider === 'm365' ? t('syncProviderM365') : t('syncProviderGoogle') })}
                 </button>
               </div>

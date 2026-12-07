@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type AgentAudit, type AgentChat, type AgentGrant, type AgentLevel, type AgentPending, type AgentStatus, type McpKey, type NodeDto } from './api';
+import { api, type AgentAudit, type AgentChat, type AgentGrant, type AgentLevel, type AgentPending, type AgentStatus, type McpKey } from './api';
 import { formatDate } from './format';
 import { useT } from './i18n';
 import { navigate } from './router';
+import { FolderPicker } from './FolderPicker';
 import { useToast } from './ui';
 
 const LEVELS: AgentLevel[] = ['read', 'write', 'delete'];
@@ -390,18 +391,7 @@ function CreateGrant({ onCreated }: { onCreated: () => Promise<unknown> }) {
   const [level, setLevel] = useState<AgentLevel>('read');
   const [ttl, setTtl] = useState(30);
   const [folder, setFolder] = useState<{ id: string; path: string } | null>(null);
-  const [picker, setPicker] = useState<{ stack: Array<{ id: string; name: string }>; items: NodeDto[] } | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const open = async (stack: Array<{ id: string; name: string }>) => {
-    try {
-      const r = await api.children(stack[stack.length - 1]!.id);
-      setPicker({ stack, items: r.children.filter((n) => n.type === 'folder') });
-    } catch (e) {
-      toast(err(e), 'error');
-    }
-  };
-  const pathOf = (stack: Array<{ name: string }>) => '/' + stack.slice(1).map((c) => c.name).join('/');
 
   return (
     <section className="card">
@@ -444,48 +434,7 @@ function CreateGrant({ onCreated }: { onCreated: () => Promise<unknown> }) {
         </fieldset>
         <div className="field">
           <span>{t('agFolder')}</span>
-          <div>
-            {folder ? <span className="mono">{folder.path}</span> : <span className="muted">{t('agNotChosen')}</span>}{' '}
-            <button type="button" onClick={() => void api.me().then((r) => open([{ id: r.user.rootId, name: t('myFiles') }])).catch((e) => toast(err(e), 'error'))}>
-              {folder ? t('agChange') : t('agChoose')}
-            </button>
-          </div>
-          {picker && (
-            <div className="agent-box light">
-              <div className="crumbs">
-                {picker.stack.map((c, i) => (
-                  <span key={c.id}>
-                    {i > 0 && ' › '}
-                    <button type="button" onClick={() => void open(picker.stack.slice(0, i + 1))}>{c.name}</button>
-                  </span>
-                ))}
-              </div>
-              {picker.items.length === 0 ? (
-                <p className="empty">{t('agNoSubfolders')}</p>
-              ) : (
-                <ul className="agent-list">
-                  {picker.items.map((n) => (
-                    <li key={n.id}>
-                      <button type="button" onClick={() => void open([...picker.stack, { id: n.id, name: n.name }])}>📁 {n.name}</button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="actions left">
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => {
-                    setFolder({ id: picker.stack[picker.stack.length - 1]!.id, path: pathOf(picker.stack) });
-                    setPicker(null);
-                  }}
-                >
-                  {t('agPick', { name: picker.stack[picker.stack.length - 1]!.name })}
-                </button>
-                <button type="button" onClick={() => setPicker(null)}>{t('cancel')}</button>
-              </div>
-            </div>
-          )}
+          <FolderPicker value={folder} onChange={setFolder} />
         </div>
         <label className="field">
           <span>{t('agTtl')}</span>

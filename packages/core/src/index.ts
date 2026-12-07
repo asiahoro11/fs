@@ -10,7 +10,7 @@ export * as twofactor from './twofactor';
 export * as totp from './totp';
 export type { User, NodeRow, VersionRow } from './types';
 export type { Role } from './acl';
-export { requireRole, effectiveRole, atLeast } from './acl';
+export { requireRole, effectiveRole, atLeast, userGroupsSql } from './acl';
 export { openDb, openPglite, postgresFromPool, migrate, one, all, run, isUniqueViolation, toPostgres, type Db, type DB, type PgPool } from './db';
 export { copyDatabase, COPY_ORDER, type CopyResult } from './dbcopy';
 export * as uploads from './uploads';

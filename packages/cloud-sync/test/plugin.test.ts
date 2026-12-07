@@ -111,6 +111,71 @@ describe('connecting a folder', () => {
   });
 });
 
+describe('who may use cloud sync', () => {
+  async function setup() {
+    const admin = await signup('admin@example.com');
+    const member = await signup('member@example.com');
+    const outsider = await signup('outsider@example.com');
+    await admin.json('PUT', '/api/admin/sync/google', { clientId: 'cid', clientSecret: 'sec' });
+    const grp = (await member.json('POST', '/api/groups', { name: 'Sync team' })).group;
+    return { admin, member, outsider, grp };
+  }
+
+  it('is open to everybody until an administrator names groups; only an administrator can do that', async () => {
+    const { admin, member, outsider, grp } = await setup();
+    expect((await outsider.json('GET', '/api/sync')).allowed).toBe(true);
+    expect((await outsider.req('PUT', '/api/admin/sync-access', { groupIds: [grp.id] })).status).toBe(403);
+    expect((await outsider.req('GET', '/api/admin/sync-access')).status).toBe(403);
+    expect((await admin.req('PUT', '/api/admin/sync-access', { groupIds: ['nope'] })).status).toBe(400);
+    const v = await admin.json('PUT', '/api/admin/sync-access', { groupIds: [grp.id] });
+    expect(v.groupIds).toEqual([grp.id]);
+    expect(v.groups.map((g: { name: string }) => g.name)).toContain('Sync team');
+    expect((await admin.json('GET', '/api/sync')).allowed).toBe(true); // administrators always may
+    expect((await member.json('GET', '/api/sync')).allowed).toBe(true);
+    const out = await outsider.json('GET', '/api/sync');
+    expect(out).toMatchObject({ allowed: false, restricted: true, shareGroups: [] });
+    const folder = (await outsider.json('POST', `/api/nodes/${outsider.user.rootId}/folders`, { name: 'F' })).node;
+    const r = await outsider.req('POST', '/api/sync/google/connect', { localNodeId: folder.id });
+    expect(r.status).toBe(403);
+    expect((await r.json()).error.code).toBe('sync_not_allowed');
+    await admin.json('PUT', '/api/admin/sync-access', { groupIds: [] });
+    expect((await outsider.json('GET', '/api/sync')).allowed).toBe(true);
+  });
+
+  it('a member must share the folder with a permitted group, and the group gets it when the connection is made', async () => {
+    const { admin, member, grp } = await setup();
+    await admin.json('PUT', '/api/admin/sync-access', { groupIds: [grp.id] });
+    const folder = (await member.json('POST', `/api/nodes/${member.user.rootId}/folders`, { name: 'Team docs' })).node;
+    const s = await member.json('GET', '/api/sync');
+    expect(s.shareGroups.map((g: { id: string }) => g.id)).toEqual([grp.id]);
+    const none = await member.req('POST', '/api/sync/google/connect', { localNodeId: folder.id });
+    expect(none.status).toBe(400);
+    expect((await none.json()).error.code).toBe('share_group_required');
+    const other = (await member.json('POST', '/api/groups', { name: 'Not permitted' })).group;
+    expect((await member.req('POST', '/api/sync/google/connect', { localNodeId: folder.id, shareGroupId: other.id })).status).toBe(400);
+    const url = new URL((await member.json('POST', '/api/sync/google/connect', { localNodeId: folder.id, shareGroupId: grp.id, shareRole: 'editor' })).url);
+    await app.request(`/api/sync/google/callback?code=good&state=${url.searchParams.get('state')}`);
+    await settle(member);
+    const perms = await member.json('GET', `/api/nodes/${folder.id}/permissions`);
+    expect(perms.groupGrants).toEqual([expect.objectContaining({ groupId: grp.id, role: 'editor' })]);
+  });
+
+  it('stops a connection when its owner leaves the permitted groups, and the administrator sees every connection', async () => {
+    const { admin, member, outsider, grp } = await setup();
+    const folder = (await outsider.json('POST', `/api/nodes/${outsider.user.rootId}/folders`, { name: 'Mine' })).node;
+    const state = new URL((await outsider.json('POST', '/api/sync/google/connect', { localNodeId: folder.id })).url).searchParams.get('state')!;
+    await app.request(`/api/sync/google/callback?code=good&state=${state}`);
+    const first = await settle(outsider);
+    await admin.json('PUT', '/api/admin/sync-access', { groupIds: [grp.id] });
+    expect((await outsider.req('POST', `/api/sync/pairs/${first.pairs[0].id}/run`)).status).toBe(403);
+    expect((await outsider.req('PATCH', `/api/sync/pairs/${first.pairs[0].id}`, { enabled: false })).status).toBe(403);
+    const all = await admin.json('GET', '/api/admin/sync-pairs');
+    expect(all.pairs).toEqual([expect.objectContaining({ user: 'outsider@example.com', folder: 'Mine', provider: 'google' })]);
+    expect(JSON.stringify(all)).not.toContain('credentials');
+    expect((await member.req('GET', '/api/admin/sync-pairs')).status).toBe(403);
+  });
+});
+
 describe('parseDriveFolder', () => {
   it('reads IDs and links', () => {
     expect(parseDriveFolder('https://drive.google.com/drive/folders/1AbC-dEf_9?usp=sharing')).toBe('1AbC-dEf_9');

@@ -169,14 +169,20 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [twoFactor, setTwoFactor] = useState(!!user.twoFactor);
   const features = useFeatures();
+  // Cloud sync is shown only to people an administrator allows (it can be limited to some groups).
+  const [syncAllowed, setSyncAllowed] = useState(false);
+  useEffect(() => {
+    if (features.sync && !syncOpen) void api.syncState().then((s) => setSyncAllowed(s.allowed)).catch(() => setSyncAllowed(false));
+  }, [features.sync, syncOpen]);
   const held = useRecoveryCount(!!features.office);
   const path = usePath();
   const route = parse(path);
-  const items: Array<{ to: string; label: string; icon: IconName; active: boolean }> = [
+  const items: Array<{ to: string; label: string; icon: IconName; active: boolean; action?: () => void }> = [
     { to: '/', label: t('myFiles'), icon: 'folder', active: route.page === 'folder' },
     { to: '/shared', label: t('sharedWithMe'), icon: 'users', active: route.page === 'shared' },
     { to: '/groups', label: t('groups'), icon: 'group', active: route.page === 'groups' },
     { to: '/trash', label: t('trash'), icon: 'trash', active: route.page === 'trash' },
+    ...(features.sync && syncAllowed ? [{ to: '/sync', label: t('syncNav'), icon: 'sync' as IconName, active: false, action: () => setSyncOpen(true) }] : []),
     ...(features.agent ? [{ to: '/agent', label: t('agentNav'), icon: 'code' as IconName, active: route.page === 'agent' }] : []),
     ...(held > 0 ? [{ to: '/recovery', label: `${t('recovery')} (${held})`, icon: 'alert' as IconName, active: route.page === 'recovery' }] : []),
     ...(user.isAdmin ? [{ to: '/admin', label: t('admin'), icon: 'settings' as IconName, active: route.page === 'admin' }] : []),
@@ -195,7 +201,8 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
               aria-current={i.active ? 'page' : undefined}
               onClick={(e) => {
                 e.preventDefault();
-                navigate(i.to);
+                if (i.action) i.action();
+                else navigate(i.to);
               }}
             >
               <Icon name={i.icon} /> <span>{i.label}</span>
@@ -210,9 +217,6 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
               <strong>{user.name}</strong>
               <small>{user.email}</small>
             </div>
-            <button type="button" className="icon-btn" aria-label={t('syncMenu')} title={t('syncMenu')} onClick={() => setSyncOpen(true)}>
-              <Icon name="sync" />
-            </button>
             <button type="button" className="icon-btn" aria-label={t('twoFactorMenu')} title={`${t('twoFactorMenu')} · ${t('twoFactorTitle')}: ${twoFactor ? t('twoFactorOn') : t('twoFactorOff')}`} onClick={() => setSecurity(true)}>
               <Icon name="shield" />
             </button>

@@ -6,6 +6,7 @@ import { useT } from './i18n';
 import { AgentSettings } from './AgentSettings';
 import { CloudSyncTab } from './CloudSyncTab';
 import { MailTab } from './MailTab';
+import { SyncAdminTab } from './SyncAdminTab';
 
 /** Read-only status of the sign-in providers. They are configured on the server (environment / file) for now. */
 function SignInProviders() {
@@ -45,6 +46,7 @@ export function AdvancedTab() {
     { id: 'sso', label: t('advSignIn'), Component: SignInProviders },
     { id: 'gsync', label: t('advGoogleSync'), Component: () => <CloudSyncTab provider="google" /> },
     { id: 'msync', label: t('advM365Sync'), Component: () => <CloudSyncTab provider="m365" /> },
+    ...(features.sync ? [{ id: 'syncall', label: t('advSyncAll'), Component: SyncAdminTab }] : []),
     ...(features.agentAdmin ? [{ id: 'agent', label: t('advAgent'), Component: AgentSettings }] : []),
     ...extraAdvancedSections(),
   ];

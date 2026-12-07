@@ -1,4 +1,4 @@
-import { admin, all, one, run, totp, type Ctx, type User, AppError } from '@fs/core';
+import { admin, all, one, run, totp, userGroupsSql, type Ctx, type User, AppError } from '@fs/core';
 
 export type ProviderId = 'google' | 'm365';
 export const PROVIDER_IDS: readonly ProviderId[] = ['google', 'm365'];
@@ -90,3 +90,53 @@ export function parseDriveFolder(input: string): string {
   if (!/^[\w-]{3,200}$/.test(id) && id !== 'root') throw new AppError(400, 'invalid_remote_folder', 'Not a Drive folder ID or link');
   return id;
 }
+
+// ------------------------------------------------------------------------------------------------ who may use cloud sync
+
+const ACCESS_KEY = 'sync.access';
+
+/** Groups whose members may use cloud sync. Empty = everybody (the default). Administrators always may. */
+export async function loadAccessGroups(ctx: Ctx): Promise<string[]> {
+  const row = await one<{ value: string }>(ctx.db, 'SELECT value FROM settings WHERE key = ?', ACCESS_KEY);
+  if (!row) return [];
+  try {
+    const v = JSON.parse(row.value) as { groupIds?: unknown };
+    return Array.isArray(v.groupIds) ? v.groupIds.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveAccessGroups(ctx: Ctx, actor: User, groupIds: string[]): Promise<string[]> {
+  const unique = [...new Set(groupIds)];
+  for (const id of unique) if (!(await one(ctx.db, 'SELECT 1 AS x FROM groups WHERE id = ?', id))) throw new AppError(400, 'invalid_group', 'No such group');
+  if (unique.length === 0) await run(ctx.db, 'DELETE FROM settings WHERE key = ?', ACCESS_KEY);
+  else
+    await run(
+      ctx.db,
+      'INSERT INTO settings(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+      ACCESS_KEY,
+      JSON.stringify({ groupIds: unique }),
+      Date.now(),
+    );
+  await admin.recordAudit(ctx, actor, 'sync.access_update', null, { groups: unique.length });
+  return unique;
+}
+
+/** May this person use cloud sync? Everybody, unless an administrator limited it to some groups (nested groups count). */
+export async function mayUseSync(ctx: Ctx, user: User, restrictedTo?: string[]): Promise<boolean> {
+  if (user.isAdmin) return true;
+  const allowed = restrictedTo ?? (await loadAccessGroups(ctx));
+  if (allowed.length === 0) return true;
+  const mine = new Set((await all<{ id: string }>(ctx.db, userGroupsSql('?1'), user.id)).map((r) => r.id));
+  return allowed.some((g) => mine.has(g));
+}
+
+/** Every connection of every person, for the administrator's overview. Never includes credentials. */
+export const listAllPairs = (ctx: Ctx) =>
+  all<{ id: string; provider: string; enabled: number; last_run_at: number | null; last_error: string | null; local_name: string; user_email: string; user_name: string; items: number }>(
+    ctx.db,
+    `SELECT p.id, p.provider, p.enabled, p.last_run_at, p.last_error, n.name AS local_name, u.email AS user_email, u.name AS user_name,
+            (SELECT COUNT(*) FROM sync_items i WHERE i.pair_id = p.id) AS items
+     FROM sync_pairs p JOIN nodes n ON n.id = p.local_node_id JOIN users u ON u.id = p.user_id ORDER BY p.created_at DESC`,
+  );
