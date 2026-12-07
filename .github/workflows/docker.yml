@@ -75,7 +75,8 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Smoke test
         run: |
-          docker run --rm --entrypoint sh fs-core:ci -c 'test -r "$FS_PDF_FONT"'   # the Chinese PDF font is inside
+          # the Chinese PDF font is inside, and readable by the unprivileged user the server runs as
+          docker run --rm --entrypoint sh fs-core:ci -c 'test -r "$FS_PDF_FONT" || { echo "font missing: FS_PDF_FONT=$FS_PDF_FONT"; id; ls -la /app /app/fonts; exit 1; }'
           docker run -d --name fs-ci -p 3000:3000 fs-core:ci
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/healthz; then echo; break; fi
