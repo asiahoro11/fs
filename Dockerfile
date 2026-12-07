@@ -26,13 +26,18 @@ FROM node:22-bookworm-slim
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \
-    FS_DATA_DIR=/data
+    FS_DATA_DIR=/data \
+    FS_PDF_FONT=/app/fonts/NotoSansTC.ttf
 WORKDIR /app
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/packages packages
 COPY --from=build /app/apps/server apps/server
 COPY --from=build /app/apps/web/dist apps/web/dist
+# Chinese / Japanese text in the PDFs the AI assistant writes needs a font (the image has none). Noto Sans TC, SIL Open Font License 1.1,
+# pinned to a google/fonts commit and checked against its SHA-256, so a changed download fails the build instead of shipping silently.
+ADD --chmod=0644 --checksum=sha256:864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f \
+    https://github.com/google/fonts/raw/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf /app/fonts/NotoSansTC.ttf
 # The data directory (database, stored files, the two-step signing key) lives in a volume, owned by the unprivileged user.
 RUN mkdir -p /data && chown node:node /data
 VOLUME /data

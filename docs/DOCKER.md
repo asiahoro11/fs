@@ -15,6 +15,21 @@ docker compose up -d --build
 
 預設只綁定 `127.0.0.1`。要讓區網其他人連線，在 `.env` 加 `FS_BIND=0.0.0.0`；要放到網際網路，請用第 4 節的 HTTPS。
 
+### 更快：直接用發佈好的映像檔（不用建置、不用原始碼）
+
+維護者發佈版本後（見第 7 節），到 GitHub 的 Releases 下載 `fs-docker-<版本>.tar.gz`（裡面是 compose 檔、`setup.sh` 和說明），解壓後：
+
+```bash
+cd fs-docker-0.1.0
+docker/setup.sh --image ghcr.io/asiahoro11/fs-core:0.1.0 --postgres --office   # 要哪些元件就加哪些
+docker compose up -d                                                           # 只下載，不建置，通常一兩分鐘
+```
+
+升級：把 `.env` 的 `FS_IMAGE` 改成新版本，再 `docker compose pull && docker compose up -d`。回復舊版就是改回舊的版本號。
+OnlyOffice 的 Document Server 是 OnlyOffice 官方的另一個映像檔（版本固定在 `docker-compose.office.yml`），`--office` 時 Compose 會自己下載，不包在 fs 的映像檔裡。
+
+映像檔內已附 **Noto Sans TC 字型**（SIL OFL 1.1），所以 AI 助理在聊天軟體裡產生的中文 PDF 開箱即用，不必另外安裝。
+
 ## 2. 選配元件
 
 `setup.sh` 的選項會寫進 `.env` 的 `COMPOSE_FILE`，之後一律是 `docker compose up -d`，不必再記指令。
@@ -25,6 +40,7 @@ docker compose up -d --build
 | `--office` | 另起 OnlyOffice Document Server，可線上編輯 docx / xlsx / pptx（見第 3 節） |
 | `--domain files.example.com` | 加上 Caddy，自動申請並更新 HTTPS 憑證（見第 4 節） |
 | `--office-domain office.example.com` | OnlyOffice 的網域；有 `--domain` 又有 `--office` 時必填 |
+| `--image ghcr.io/<owner>/fs-core:<版本>` | 用發佈好的映像檔，不從原始碼建置（之後用 `docker compose up -d`，不加 `--build`） |
 
 其他設定（SSO、S3、SMTP、配額…）全部寫在 `.env`，一行一個 `KEY=value`、不加引號。變數清單見 [README](../README.md)、[SSO.md](SSO.md)。
 例如 `FS_REGISTRATION_APPROVAL=true`、`FS_DEFAULT_QUOTA_GB=10`。
@@ -93,7 +109,8 @@ docker compose up -d --build
 [.github/workflows/docker.yml](../.github/workflows/docker.yml) 會自動處理：
 
 - **push 到 main、pull request**：跑 typecheck、lint、測試，再建置映像檔、啟動它並檢查 `/healthz` 與網頁（只驗證，不發佈）。
-- **推 `vX.Y.Z` 標籤**：通過上面的檢查後，發佈 `ghcr.io/<owner>/fs-core` 的 `X.Y.Z`、`X.Y`、`latest`（預設只有 amd64）。
+- **推 `vX.Y.Z` 標籤**：通過上面的檢查後，發佈 `ghcr.io/<owner>/fs-core` 的 `X.Y.Z`、`X.Y`、`latest`（預設只有 amd64），並建立 GitHub Release，附上安裝包 `fs-docker-X.Y.Z.tar.gz`（fs、PostgreSQL、OnlyOffice、HTTPS 的 compose 檔、`setup.sh` 與說明）。
+- 每次 push 與 PR 也會檢查：`setup.sh` 能產生的每一種組合都要是合法的 Compose 設定、`--image` 真的會略過建置、映像檔內有中文字型。
 
 ```bash
 git tag v0.1.0 && git push origin v0.1.0

@@ -1,0 +1,5 @@
+# Use a published image instead of building from this checkout (docker/setup.sh --image ghcr.io/<owner>/fs-core:<version> adds it).
+# `!reset` needs Docker Compose 2.24+, the same version the rest of the setup already asks for.
+services:
+  fs:
+    build: !reset null
