@@ -1335,3 +1335,8 @@ button.danger-text {
     grid-template-columns: 1fr;
   }
 }
+
+/* Admin > Advanced: second-level tabs */
+.sub-tabs {
+  padding: 0.5rem 1.25rem 0;
+}
