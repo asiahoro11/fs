@@ -1,6 +1,7 @@
 import { AppError, files, type Ctx, type Plugin, type User } from '@fs/core';
 import { z } from 'zod';
 import { createPairing, listChats, unbindForUser } from './chats';
+import { deleteUserAi, getUserAi, saveUserAi, testUserAi } from './userai';
 import { createGrant, listAudit, listGrants, revokeGrant, type Grant } from './grants';
 
 const GrantBody = z.object({
@@ -101,6 +102,19 @@ export function agentPlugin(options: { status?: AgentStatus | (() => AgentStatus
         await unbindForUser(ctx, c.get('user'), c.req.param('channel'), c.req.param('chatId'));
         return c.body(null, 204);
       });
+      // The person's own AI account (their key, kept encrypted and never sent back). Used for their chats instead of the server's AI.
+      app.get('/api/agent/my-ai', async (c) => c.json({ ai: await getUserAi(ctx, c.get('user').id) }));
+      app.put('/api/agent/my-ai', async (c) => {
+        const body = z
+          .object({ provider: z.string().max(30), apiKey: z.string().max(500).optional(), model: z.string().max(100).optional(), effort: z.string().max(10).optional() })
+          .parse(await c.req.json().catch(() => { throw new AppError(400, 'invalid_json', 'Body must be valid JSON'); }));
+        return c.json({ ai: await saveUserAi(ctx, c.get('user').id, body) });
+      });
+      app.delete('/api/agent/my-ai', async (c) => {
+        await deleteUserAi(ctx, c.get('user').id);
+        return c.body(null, 204);
+      });
+      app.post('/api/agent/my-ai/test', async (c) => c.json(await testUserAi(ctx, c.get('user').id)));
       app.get('/api/agent/audit', async (c) => c.json({ entries: await listAudit(ctx, c.get('user').id, Number(c.req.query('limit') ?? 50) || 50) }));
     },
   };

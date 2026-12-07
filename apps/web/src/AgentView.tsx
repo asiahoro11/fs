@@ -1,3 +1,4 @@
+import { MyAiCard } from './MyAiCard';
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AgentAudit, type AgentChat, type AgentGrant, type AgentLevel, type AgentPending, type AgentStatus, type McpKey } from './api';
 import { formatDate } from './format';
@@ -115,6 +116,8 @@ export function AgentView() {
           </p>
         )}
       </section>
+
+      <MyAiCard />
 
       {pending.length > 0 && (
         <section className="card" aria-live="polite">

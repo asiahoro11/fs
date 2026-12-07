@@ -7,6 +7,7 @@ import { agentConfigFromEnv, type AgentConfig } from './config';
 import { createDiscordGateway, discordBotApi } from './discord';
 import { createLineGateway, lineBotApi } from './line';
 import { makeLlm } from './providers';
+import { userLlm } from './userai';
 import { openAiCompatibleStt } from './stt';
 import { createGateway, telegramBotApi } from './telegram';
 import { createAgentTools } from './tools';
@@ -47,6 +48,7 @@ export function createAgentRuntime(opts: { ctx: Ctx; env: Record<string, string 
       ctx,
       tools,
       llm: makeLlm(cfg.ai),
+      llmFor: (userId) => userLlm(ctx, userId),
       dailyUnits: cfg.dailyUnits,
     });
     const stt = cfg.stt ? openAiCompatibleStt(cfg.stt) : undefined;

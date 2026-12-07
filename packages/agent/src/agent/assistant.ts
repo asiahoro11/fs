@@ -95,6 +95,8 @@ export interface AssistantOptions {
   ctx: Ctx;
   tools: AgentTools;
   llm: Llm;
+  /** A person's own AI account, when they have one: used for their chats instead of `llm`. */
+  llmFor?: (userId: string) => Promise<Llm | undefined>;
   /** Weighted tokens one chat may spend per day. */
   dailyUnits: number;
   /** Most model calls for one message from the person (each tool round is one). */
@@ -128,6 +130,7 @@ export function createAssistant(opts: AssistantOptions) {
   const resetAt = opts.resetAtInputTokens ?? 60_000;
   const histories = new Map<string, Msg[]>();
   const stale = new Set<string>();
+  const lastLlm = new Map<string, Llm>();
 
   async function runTool(grantId: string, name: string, raw: unknown, confirmations: Pending[]): Promise<{ content: string | Block[]; isError: boolean }> {
     const schema = (SCHEMAS as Record<string, z.ZodType | undefined>)[name];
@@ -188,17 +191,21 @@ export function createAssistant(opts: AssistantOptions) {
 
     /** The person's message in; the assistant's reply (and any deletions awaiting a button press) out. Serialise calls per chat. */
     async handle(grantId: string, chatKey: string, text: string): Promise<Reply> {
-      await loadActive(ctx, grantId); // revoked, expired or disabled: refuse before spending anything on the model
+      const { user } = await loadActive(ctx, grantId); // revoked, expired or disabled: refuse before spending anything on the model
       if ((await usedToday(ctx, chatKey)) >= opts.dailyUnits) {
         return { text: 'Today\'s usage limit for this chat is used up. It resets at 00:00 UTC.\n今天這個聊天室的用量上限已用完，UTC 午夜（台灣 08:00）重置。', confirmations: [] };
       }
+      const model = (await opts.llmFor?.(user.id)) ?? llm;
+      // Another AI service cannot continue a conversation (thinking blocks are only valid for the one that wrote them): start over.
+      if (lastLlm.get(chatKey) !== model) histories.delete(chatKey);
+      lastLlm.set(chatKey, model);
       if (stale.delete(chatKey)) histories.delete(chatKey);
       const turn: Msg[] = [...(histories.get(chatKey) ?? []), { role: 'user', content: text }];
       const confirmations: Pending[] = [];
       let last: LlmResult | undefined;
 
       for (let step = 0; step < maxSteps; step++) {
-        last = await llm.complete({ system: SYSTEM, tools: TOOLS, messages: turn });
+        last = await model.complete({ system: SYSTEM, tools: TOOLS, messages: turn });
         await addUsage(ctx, chatKey, weigh(last.usage));
         turn.push({ role: 'assistant', content: last.content });
 

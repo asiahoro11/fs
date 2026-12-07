@@ -95,6 +95,13 @@ export interface AgentAdminSettings {
   /** What the AI uses now (never a secret). */
   ai: { provider: AiProvider; baseUrl: string; model: string; effort: string; hasKey: boolean };
 }
+/** A person's own AI account for their chats (the key is never sent back). */
+export interface MyAi {
+  provider: 'anthropic' | 'openai' | 'gemini' | 'openrouter';
+  model: string;
+  effort: string;
+  hasKey: true;
+}
 export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'custom';
 export interface McpKey { id: string; label: string; createdAt: number; lastUsedAt: number | null; revokedAt: number | null }
 
@@ -443,6 +450,10 @@ export const api = {
   agentAdminSettings: () => request<AgentAdminSettings>('GET', '/api/agent/admin/settings'),
   agentAdminSave: (name: AgentChannelName, body: Record<string, string>) => request<AgentAdminSettings & { bot?: string }>('PUT', `/api/agent/admin/channels/${name}`, body),
   agentAdminClear: (name: AgentChannelName) => request<AgentAdminSettings>('DELETE', `/api/agent/admin/channels/${name}`),
+  myAi: () => request<{ ai: MyAi | null }>('GET', '/api/agent/my-ai'),
+  saveMyAi: (b: { provider: string; apiKey?: string; model?: string; effort?: string }) => request<{ ai: MyAi }>('PUT', '/api/agent/my-ai', b),
+  deleteMyAi: () => request<void>('DELETE', '/api/agent/my-ai'),
+  testMyAi: () => request<{ ok: boolean; error?: string }>('POST', '/api/agent/my-ai/test'),
   agentStatus: () => request<AgentStatus>('GET', '/api/agent/status'),
   agentGrants: () => request<{ grants: AgentGrant[] }>('GET', '/api/agent/grants'),
   agentCreateGrant: (b: { label: string; level: AgentLevel; nodeId: string; ttlDays: number }) => request<unknown>('POST', '/api/agent/grants', b),

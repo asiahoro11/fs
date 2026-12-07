@@ -10,6 +10,7 @@ import { one, type Ctx } from '@fs/core';
  * agent_pairing  one-time codes that tie a chat to a grant (only the hash is stored, 10 minutes, single use)
  * agent_chats    which chat may use which grant (one chat per grant per channel)
  * agent_usage    weighted tokens spent per chat per day, for the daily limit
+ * agent_user_ai  a person's own AI account (service, model, API key encrypted) used for their chats instead of the server's
  * mcp_tokens     keys an outside AI (MCP client) uses to act under one grant; only the hash is stored
  */
 const DDL = `
@@ -68,6 +69,14 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS mcp_tokens_hash ON mcp_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS mcp_tokens_grant ON mcp_tokens(grant_id);
+CREATE TABLE IF NOT EXISTS agent_user_ai (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  effort TEXT NOT NULL,
+  key_enc TEXT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_usage (
   chat_key TEXT NOT NULL,
   day TEXT NOT NULL,
