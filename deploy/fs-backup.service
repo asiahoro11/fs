@@ -1,7 +1,0 @@
-[Unit]
-Description=fs backup (database, files, keys)
-
-[Service]
-Type=oneshot
-ExecStart=%h/fs-app/deploy/backup.sh
-# A failed backup must be visible: `systemctl --user status fs-backup` and `journalctl --user -u fs-backup`.
