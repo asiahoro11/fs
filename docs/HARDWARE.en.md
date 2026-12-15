@@ -1,8 +1,8 @@
-# Hardware requirements (English)
+# System and hardware requirements (English)
 
 **English** · [繁體中文](HARDWARE.md)
 
-This guide describes what the community edition of `fs` needs from a host.
+This guide describes the system and hardware the community edition of `fs` needs.
 
 > **Please read this first:** the project has not been through formal performance testing. Only "Node.js version", "OnlyOffice needs about 4 GB of RAM" and "PostgreSQL 13 or later" come from the project's other documents. The CPU, memory and disk figures for each size are **suggestions estimated from the architecture**, not measurements. After going live, watch **Admin → Host status** (CPU, memory and disk gauges with warnings) and adjust to your real use.
 
@@ -16,6 +16,11 @@ This guide describes what the community edition of `fs` needs from a host.
 | Database | SQLite (default, nothing to set up) or PostgreSQL 13 or later | For many users or a lot of data use PostgreSQL, see [POSTGRES.md](POSTGRES.md) |
 | File storage | Local disk (default) or S3 | File contents are stored under their hash, not in the database |
 | Network | Reverse proxy + HTTPS | The default limit is 5 GiB per file (`FS_MAX_UPLOAD_BYTES`); the proxy must allow large uploads |
+| Tools on the server | `rsync`; with PostgreSQL also `pg_dump` / `pg_restore` | Used by the deploy and backup scripts; for the systemd user service run `sudo loginctl enable-linger "$USER"` once so it starts at boot |
+| Computer used to deploy | `git`, `rsync` and SSH access to the server | Only needed when upgrading with `deploy/deploy.sh` |
+| Port | 3000 by default (`PORT`) | Behind a reverse proxy set `HOST=127.0.0.1` and expose only the proxy's 80 / 443 |
+| Time | The server's and the users' phones' clocks must agree | Two-step verification (TOTP) tolerates only about 30 seconds of difference |
+| Users' side | A recent Chrome, Edge, Firefox or Safari; a phone authenticator app when two-step verification is used | The web app is built for ES2023; there has been no browser compatibility testing, so older browsers are not guaranteed |
 
 ## 2. Suggested sizes (by number of users)
 

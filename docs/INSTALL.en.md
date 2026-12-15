@@ -18,6 +18,8 @@ For every environment variable see the [README](../README.md).
 
 ## 2. Requirements and a quick trial
 
+For the full system and hardware requirements (suggested sizes, disk estimates) see [HARDWARE.en.md](HARDWARE.en.md).
+
 | Item | Notes |
 |---|---|
 | Node.js | **22.13 or later** (uses the built-in `node:sqlite`; no native modules to compile) |

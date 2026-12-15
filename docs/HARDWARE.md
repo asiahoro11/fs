@@ -1,8 +1,8 @@
-# 硬體需求（繁體中文）
+# 系統與硬體需求（繁體中文）
 
 [English](HARDWARE.en.md) · **繁體中文**
 
-本文說明 `fs` 社群版的主機需求。
+本文說明 `fs` 社群版的系統與硬體需求。
 
 > **請先讀這一段：** 專案沒有做過正式的效能壓力測試。下面只有「Node.js 版本」「OnlyOffice 約 4 GB RAM」「PostgreSQL 13 以上」來自專案其他文件；各級距的 CPU、記憶體與磁碟數字是**依架構推估的建議值**，不是實測結果。上線後請看「管理後台 → 主機狀態」（CPU、記憶體、磁碟儀表與警告）依實際使用調整。
 
@@ -16,6 +16,11 @@
 | 資料庫 | SQLite（預設，零設定）或 PostgreSQL 13 以上 | 多人或大量資料用 PostgreSQL，見 [POSTGRES.zh-TW.md](POSTGRES.zh-TW.md) |
 | 檔案儲存 | 本機磁碟（預設）或 S3 | 檔案內容以雜湊命名存放，不放進資料庫 |
 | 網路 | 反向代理 + HTTPS | 單檔上限預設 5 GiB（`FS_MAX_UPLOAD_BYTES`）；代理要允許大檔上傳 |
+| 伺服器上的工具 | `rsync`；用 PostgreSQL 時要有 `pg_dump`／`pg_restore` | 部署與備份腳本會用到；systemd 使用者服務要執行一次 `sudo loginctl enable-linger "$USER"` 才能開機自動啟動 |
+| 部署用的電腦 | 有 `git`、`rsync`，能用 SSH 連到伺服器 | 只有用 `deploy/deploy.sh` 升級時才需要 |
+| 連接埠 | 預設 3000（`PORT`） | 放在反向代理後面時建議 `HOST=127.0.0.1`，對外只開代理的 80／443 |
+| 時間 | 伺服器與使用者手機的時間要同步 | 兩步驟驗證（TOTP）只容許前後約 30 秒的誤差 |
+| 使用者端 | 近年的 Chrome、Edge、Firefox 或 Safari；手機要有驗證器 App（使用兩步驟驗證時） | 網頁以 ES2023 為目標建置；專案沒有做過瀏覽器相容性測試，舊瀏覽器不保證可用 |
 
 ## 2. 建議配置（依使用規模）
 
