@@ -98,7 +98,7 @@ open or save arbitrary URLs.**
   conversion. Convert them in the editor (Save as) and upload the result.
 - Co-editing connections are capped by Document Server's own license (Community Edition: **20 simultaneous
   connections at the time of writing — verify**), and it needs real resources (**≥ 4 GB RAM** — verify the
-  vendor's current requirements).
+  vendor's current requirements; see [HARDWARE.md 4.1–4.2](HARDWARE.md) for the specifications, the free edition's limits and the paid editions).
 - Edits live in Document Server's cache until the session ends: back up and monitor its `Data` volume.
 - If a session's *first* opener loses edit rights, saves for that session are credited to a remaining editor
   or refused if nobody may edit (see above).

@@ -18,4 +18,4 @@ Pro 版的功能**完全不在**這份原始碼裡。部分文件（使用手冊
 
 網頁程式裡仍留有少數 Pro 功能的介面文字，以及 LDAP / OpenID 的登入表單；因為伺服器不提供這些登入方式，所以不會顯示出來。
 
-由 `tools/make-community.mjs` 依完整版的修訂 ecde71c 產生。
+由 `tools/make-community.mjs` 依完整版的修訂 4fad6b4 產生。

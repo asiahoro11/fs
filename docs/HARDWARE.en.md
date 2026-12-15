@@ -4,7 +4,7 @@
 
 This guide describes the system and hardware the community edition of `fs` needs.
 
-> **Please read this first:** the project has not been through formal performance testing. Only "Node.js version", "OnlyOffice needs about 4 GB of RAM" and "PostgreSQL 13 or later" come from the project's other documents. The CPU, memory and disk figures for each size are **suggestions estimated from the architecture**, not measurements. After going live, watch **Admin → Host status** (CPU, memory and disk gauges with warnings) and adjust to your real use.
+> **Please read this first:** the project has not been through formal performance testing. Only "Node.js version" and "PostgreSQL 13 or later" come from the project's other documents, and the OnlyOffice figures (section 4.1) from the vendor's own pages. The CPU, memory and disk figures for each size are **suggestions estimated from the architecture**, not measurements. After going live, watch **Admin → Host status** (CPU, memory and disk gauges with warnings) and adjust to your real use.
 
 ## 1. Basic requirements
 
@@ -59,9 +59,62 @@ Recommendations:
 
 | Component | Memory | Other |
 |---|---|---|
-| **OnlyOffice Document Server** (Office editing) | **About 4 GB or more** (the figure in the project's documents; follow OnlyOffice's current recommendation) | The first start takes a few minutes; best on a **separate host** with a stable connection to fs; watch the disk use of its own data volume |
+| **OnlyOffice Document Server** (Office editing) | **About 4 GB or more** (specifications and the free edition's limits are in 4.1 and 4.2 below) | The first start takes a few minutes; best on a **separate host** with a stable connection to fs; watch the disk use of its own data volume |
 | **PostgreSQL** | About 1–2 GB (small to medium) | See [POSTGRES.md](POSTGRES.md) |
 | **Reverse proxy** (Caddy / nginx) | Very little | Must allow large uploads and turn off request buffering |
+
+### 4.1 OnlyOffice Document Server specifications
+
+The figures below come from OnlyOffice's own system-requirements pages ([Docker](https://helpcenter.onlyoffice.com/docs/installation/docs-community-sys-reqs-docker.aspx), [Linux](https://helpcenter.onlyoffice.com/docs/installation/docs-community-sys-reqs-linux.aspx)); **the vendor's current pages win**. The vendor also says they are "for reference only": real capacity depends on the number, type and size of documents.
+
+| Item | Vendor's basic requirement |
+|---|---|
+| CPU | Single core 2 GHz or better; dual core or better recommended for production |
+| Memory | 4 GB or more (Docker page). The Linux page lists 2 GB as the base, but every row of its user-size table says 4 GB, so plan for **4 GB** |
+| Disk | At least 40 GB free |
+| Swap | At least 4 GB (depends on the host operating system) |
+| Platform | amd64 or arm64 (any version Docker supports); fs's example pins the image to `9.4.0.1`, do not use `latest` |
+
+Minimum configuration by concurrent users (the vendor's definition: anyone with a document open, editing or just viewing; people signed in without a document open do not count):
+
+| Concurrent users | CPU | Memory | Free disk |
+|---|---|---|---|
+| Fewer than 100 | Single core 2.8 GHz | 4 GB | 40 GB |
+| 100–200 | Dual core 2.8 GHz | 4 GB | 80 GB |
+| 200–400 | Quad core 2.8 GHz | 4 GB | 160 GB |
+| 400 or more | A cluster is recommended (Kubernetes above 400 users); ask OnlyOffice for sizing | | |
+
+Nothing extra is needed on the fs side for this, but fs's `<data dir>/recovery` (the recovery area, up to 1 GiB by default) and Document Server's `Data` volume both count towards disk.
+
+### 4.2 Limits of the free edition (Community), and the paid editions
+
+fs works with OnlyOffice's **free Community Edition** and also with the **paid editions** (Enterprise, Developer); they are set up the same way in fs (`FS_ONLYOFFICE_URL` and the JWT secret).
+
+**Free edition (Community)**
+
+- Licence: GNU AGPL v3; free and open source. If you modify its code you must publish the modified source under the AGPL; proprietary use needs a commercial licence.
+- **A cap on simultaneous connections:** the project's own document ([ONLYOFFICE.md](ONLYOFFICE.md)) and community discussions mention **20 simultaneous editing connections** (one browser tab with the editor open counts as one). The current official FAQ and comparison page **do not state a number**, so ask OnlyOffice for the present limit before relying on it.
+- No clustering, disaster recovery or multi-tenancy; no mobile web editors; no white label (you cannot replace OnlyOffice's branding).
+- No guaranteed technical support or service level (SLA): only the community forum and documentation.
+- The vendor positions it for "testing, personal use, development and small-scale deployments".
+
+**Paid editions (kept as the upgrade path)**
+
+| | Enterprise | Developer |
+|---|---|---|
+| Licence | Commercial | Commercial |
+| Mobile web editors | Yes | Yes |
+| Admin panel, central AI settings | Yes | Yes |
+| Cluster, disaster recovery, multi-tenancy | Add-on | Add-on |
+| Support | By plan: Basic (first reply in 48 h), Plus (24 h), Premium (12 h, with monitoring and clustering help) | Same as Enterprise |
+| White label (your own branding) | No | Ask OnlyOffice |
+| Embedding in your own app or SaaS, Automation API | No | Yes |
+
+The vendor's comparison page publishes **no figures** for the connection limit, price or pricing model (per plan or per server); ask OnlyOffice sales.
+
+**When to consider a paid edition:** more people regularly edit at the same time than the free limit allows; you need a cluster or high availability; you need the mobile editors; or you need support with a service level. For a small team editing Office files now and then, the free edition is usually enough.
+
+Sources: [Community FAQ](https://helpcenter.onlyoffice.com/docs/faq/docs-community.aspx), [edition comparison](https://www.onlyoffice.com/compare-editions).
 
 ## 5. Adjusting after go-live
 

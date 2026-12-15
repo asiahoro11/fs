@@ -4,7 +4,7 @@
 
 本文說明 `fs` 社群版的系統與硬體需求。
 
-> **請先讀這一段：** 專案沒有做過正式的效能壓力測試。下面只有「Node.js 版本」「OnlyOffice 約 4 GB RAM」「PostgreSQL 13 以上」來自專案其他文件；各級距的 CPU、記憶體與磁碟數字是**依架構推估的建議值**，不是實測結果。上線後請看「管理後台 → 主機狀態」（CPU、記憶體、磁碟儀表與警告）依實際使用調整。
+> **請先讀這一段：** 專案沒有做過正式的效能壓力測試。下面只有「Node.js 版本」「PostgreSQL 13 以上」來自專案其他文件，OnlyOffice 的數字（4.1 節）來自該廠商的官方頁面；各級距的 CPU、記憶體與磁碟數字是**依架構推估的建議值**，不是實測結果。上線後請看「管理後台 → 主機狀態」（CPU、記憶體、磁碟儀表與警告）依實際使用調整。
 
 ## 1. 基本需求
 
@@ -59,9 +59,62 @@ CPU 主要花在**上傳完成後的雜湊與儲存**（多 GB 檔案要幾分�
 
 | 元件 | 記憶體 | 其他 |
 |---|---|---|
-| **OnlyOffice Document Server**（Office 編輯） | **約 4 GB 以上**（專案文件的數字，請以 OnlyOffice 官方最新建議為準） | 第一次啟動要幾分鐘；建議放**另一台主機**，與 fs 之間要有穩定連線；它自己的資料 volume 要看磁碟用量 |
+| **OnlyOffice Document Server**（Office 編輯） | **約 4 GB 以上**（規格與免費版限制見下方 4.1、4.2） | 第一次啟動要幾分鐘；建議放**另一台主機**，與 fs 之間要有穩定連線；它自己的資料 volume 要看磁碟用量 |
 | **PostgreSQL** | 約 1–2 GB（小到中型） | 見 [POSTGRES.zh-TW.md](POSTGRES.zh-TW.md) |
 | **反向代理**（Caddy / nginx） | 很小 | 要允許大檔上傳、關閉請求緩衝 |
+
+### 4.1 OnlyOffice Document Server 的規格
+
+以下數字來自 OnlyOffice 官方的系統需求頁（[Docker](https://helpcenter.onlyoffice.com/docs/installation/docs-community-sys-reqs-docker.aspx)、[Linux](https://helpcenter.onlyoffice.com/docs/installation/docs-community-sys-reqs-linux.aspx)），**以官方最新頁面為準**；官方也註明這些是「僅供參考」，實際容量取決於文件的數量、類型與大小。
+
+| 項目 | 官方基本需求 |
+|---|---|
+| CPU | 單核 2 GHz 以上；正式環境建議雙核以上 |
+| 記憶體 | 4 GB 以上（Docker 頁面）。Linux 頁面的基本需求寫 2 GB，但它的使用者規模表每一列都是 4 GB，所以請以 **4 GB** 為準 |
+| 磁碟 | 至少 40 GB 可用空間 |
+| Swap | 至少 4 GB（視主機作業系統而定） |
+| 平台 | amd64 或 arm64（Docker 官方支援的任何版本）；fs 的範例固定使用映像檔 `9.4.0.1`，不要用 `latest` |
+
+依「同時使用者數」的最低配置（官方定義：只要開著文件就算，編輯或只看都算；只登入但沒開文件的不算）：
+
+| 同時使用者 | CPU | 記憶體 | 可用磁碟 |
+|---|---|---|---|
+| 少於 100 | 單核 2.8 GHz | 4 GB | 40 GB |
+| 100–200 | 雙核 2.8 GHz | 4 GB | 80 GB |
+| 200–400 | 四核 2.8 GHz | 4 GB | 160 GB |
+| 400 以上 | 建議叢集（官方建議 Kubernetes），請洽 OnlyOffice 評估 | | |
+
+fs 端不需要為此另外準備資源，但 fs 的 `<資料目錄>/recovery`（復原區，預設最多 1 GiB）與 Document Server 的 `Data` volume 都要算進磁碟。
+
+### 4.2 免費版（Community）的限制，與付費版
+
+fs 可以搭配 OnlyOffice 的**免費版（Community Edition）**，也可以搭配**付費版**（Enterprise、Developer），兩者對 fs 的設定方式相同（`FS_ONLYOFFICE_URL` 與 JWT 密鑰）。
+
+**免費版（Community）**
+
+- 授權：GNU AGPL v3，免費、開源。若修改它的程式碼，要依 AGPL 公開修改後的原始碼；專有用途需要商業授權。
+- **同時連線數有上限**：專案原本的文件（[ONLYOFFICE.zh-TW.md](ONLYOFFICE.zh-TW.md)）與社群討論都提到 **20 個同時編輯連線**（一個開著編輯器的瀏覽器分頁算一個連線）。但目前的官方 FAQ 與比較頁**沒有寫出明確數字**，所以請在導入前向 OnlyOffice 確認現行的上限。
+- 沒有叢集、災難復原與多租戶；沒有行動版網頁編輯器；沒有白標（不能換掉 OnlyOffice 的品牌）。
+- 沒有保證的技術支援或服務等級（SLA），只能靠社群論壇與文件。
+- 官方把它定位為「測試、個人使用、開發與小規模部署」。
+
+**付費版（保留作為升級選項）**
+
+| | Enterprise | Developer |
+|---|---|---|
+| 授權 | 商業授權 | 商業授權 |
+| 行動版網頁編輯器 | 有 | 有 |
+| 管理面板、AI 工具的集中設定 | 有 | 有 |
+| 叢集、災難復原、多租戶 | 附加選項 | 附加選項 |
+| 技術支援 | 依方案：基本（首次回覆 48 小時）、Plus（24 小時）、Premium（12 小時，含監控與叢集協助） | 同 Enterprise |
+| 白標（換成自己的品牌） | 無 | 可洽詢 |
+| 嵌入自己的應用或 SaaS、Automation API | 無 | 有 |
+
+連線數上限、價格與計價方式（依方案或伺服器）官方比較頁都**沒有公開數字**，請洽 OnlyOffice 業務。
+
+**什麼時候該考慮付費版**：同時編輯的人常常超過免費版的連線上限、需要叢集或高可用、需要行動版編輯器、或需要有服務等級的支援。小團隊偶爾編輯 Office 檔案，免費版通常夠用。
+
+資料來源：[Community FAQ](https://helpcenter.onlyoffice.com/docs/faq/docs-community.aspx)、[版本比較](https://www.onlyoffice.com/compare-editions)。
 
 ## 5. 上線後怎麼調整
 
