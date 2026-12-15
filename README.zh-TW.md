@@ -1,6 +1,6 @@
 # fs — 自架的檔案儲存系統，保留完整版本歷史
 
-> **版本說明：** 這個專案是社群版。單一登入、雲端同步、WebDAV 掛載、AI 助理與授權機制屬於 Pro 版，不包含在此版本中；本文件中描述這些功能的部分不適用。見 [docs/EDITIONS.md](docs/EDITIONS.md)。
+> **版本說明：** 這個專案是社群版。單一登入、雲端同步、WebDAV 掛載、AI 助理與授權機制屬於 Pro 版，不包含在此版本中；本文件中描述這些功能的部分不適用。見 [docs/EDITIONS.zh-TW.md](docs/EDITIONS.zh-TW.md)。
 
 [English](README.md) · **繁體中文**
 

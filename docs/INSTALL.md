@@ -1,6 +1,6 @@
 # 安裝與維運手冊（繁體中文）
 
-> **版本說明：** 這個專案是社群版。單一登入、雲端同步、WebDAV 掛載、AI 助理與授權機制屬於 Pro 版，不包含在此版本中；本文件中描述這些功能的部分不適用。見 [EDITIONS.md](EDITIONS.md)。
+> **版本說明：** 這個專案是社群版。單一登入、雲端同步、WebDAV 掛載、AI 助理與授權機制屬於 Pro 版，不包含在此版本中；本文件中描述這些功能的部分不適用。見 [EDITIONS.zh-TW.md](EDITIONS.zh-TW.md)。
 
 [English](INSTALL.en.md) · **繁體中文**
 
