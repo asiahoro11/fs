@@ -1,5 +1,7 @@
 # 轉移主機（繁體中文）
 
+[English](MIGRATION.en.md) · **繁體中文**
+
 本文說明如何把 `fs` 從舊主機搬到新主機。備份與還原的細節見 [INSTALL.md 第 8 節](INSTALL.md) 與 [deploy/README.zh-TW.md](../deploy/README.zh-TW.md)。
 
 > **先演練，再切換。** 請先在新主機完整還原一次、確認能登入並開啟檔案，之後才正式切換網址。

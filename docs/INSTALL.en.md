@@ -231,7 +231,7 @@ Also set the address used for links in the mail in `~/fs.env`: `FS_PUBLIC_URL=ht
 - Check backups: `bash ~/fs-app/deploy/backup.sh --check`; run one now: `systemctl --user start fs-backup`.
 - **Not in the backup**: `~/.fs-smtp` (the mail password) and `FS_DATA_DIR/fonts/` (the Chinese PDF font, which section 4.1 can download again). Keep these yourself, or set them up again after a restore. Other settings saved on the web page (SSO sign-in, cloud sync, mail…) are in the database and are backed up with it.
 - How to restore: the Restore section of [deploy/README.md](../deploy/README.md). **Actually restore once on a spare machine.**
-- Moving to a new host: see [MIGRATION.md](MIGRATION.md) (Traditional Chinese only for now).
+- Moving to a new host: see [MIGRATION.en.md](MIGRATION.en.md).
 
 ## 9. Upgrade and roll back
 
