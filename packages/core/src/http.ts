@@ -6,6 +6,7 @@ import { z, ZodError } from 'zod';
 import { requireRole } from './acl';
 import * as admin from './admin';
 import * as mailsettings from './mailsettings';
+import * as branding from './branding';
 import { hostStatus } from './hoststatus';
 import { authenticate, login, logout, register, setUsername } from './auth';
 import { beginTwoFactorSetup, beginTwoFactorSetupByChallenge, completeTwoFactorLogin, completeTwoFactorSetup, disableTwoFactor, enableTwoFactor, recoveryCodesLeft } from './twofactor';
@@ -273,6 +274,24 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
       features: ctx.features,
     }),
   );
+  // Name and logo for the login page and the menu. Public: they are shown before anyone signs in.
+  app.get('/api/branding', async (c) => c.json(await branding.getBranding(ctx)));
+  app.get('/api/branding/logo/:variant', async (c) => {
+    const v = c.req.param('variant');
+    if (v !== 'light' && v !== 'dark') throw new AppError(404, 'not_found', 'No such logo');
+    const logo = await branding.getLogo(ctx, v);
+    if (!logo) throw new AppError(404, 'not_found', 'No logo set');
+    return new Response(new Uint8Array(logo.bytes), {
+      headers: {
+        'Content-Type': logo.mime,
+        // Opened on its own, an SVG must not run anything.
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        'X-Content-Type-Options': 'nosniff',
+        // The page asks with ?v=<rev>, so a changed logo is a new URL.
+        'Cache-Control': 'public, max-age=3600',
+      },
+    });
+  });
   const requireLocal = () => {
     if (!ctx.config.localLogin) throw new AppError(403, 'local_login_disabled', 'Use the configured single sign-on instead');
   };
@@ -743,6 +762,29 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     const { to } = await body(c, z.object({ to: z.string().max(254).optional() }));
     await mailsettings.sendTestMail(ctx, adminOnly(c), to);
     return c.body(null, 204);
+  });
+  app.get('/api/admin/branding', async (c) => {
+    adminOnly(c);
+    return c.json(await branding.getBranding(ctx));
+  });
+  app.put('/api/admin/branding', async (c) => {
+    const input = await body(c, z.object({ name: z.string().max(200).nullable(), footer: z.string().max(500).nullable() }));
+    return c.json(await branding.setBranding(ctx, adminOnly(c), input));
+  });
+  app.put('/api/admin/branding/logo/:variant', async (c) => {
+    const actor = adminOnly(c);
+    const v = c.req.param('variant');
+    if (v !== 'light' && v !== 'dark') throw new AppError(404, 'not_found', 'No such logo');
+    const declared = Number(c.req.header('content-length') ?? 0);
+    if (declared > branding.MAX_LOGO_BYTES) throw new AppError(413, 'logo_too_large', 'The logo must be at most 512 KB');
+    const bytes = Buffer.from(await c.req.arrayBuffer());
+    return c.json(await branding.setLogo(ctx, actor, v, c.req.header('content-type') ?? '', bytes));
+  });
+  app.delete('/api/admin/branding/logo/:variant', async (c) => {
+    const actor = adminOnly(c);
+    const v = c.req.param('variant');
+    if (v !== 'light' && v !== 'dark') throw new AppError(404, 'not_found', 'No such logo');
+    return c.json(await branding.removeLogo(ctx, actor, v));
   });
   app.get('/api/admin/users', async (c) => c.json({ users: await admin.listUsers(ctx, adminOnly(c)) }));
   app.post('/api/admin/users', async (c) => {

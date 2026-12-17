@@ -23,4 +23,5 @@ export { loginExternal, startSession, type ExternalLogin } from './identity';
 export { notifyOnApproval, notifyAdminsOfSignup, type MailMessage, type MailSender } from './notify';
 export { passwordResetAvailable } from './passwordreset';
 export * as mailsettings from './mailsettings';
+export * as branding from './branding';
 export { loadStoredSmtp, SMTP_DEFAULTS, type SmtpSettings } from './mailsettings';

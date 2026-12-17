@@ -66,6 +66,14 @@ export interface GrantDto {
   name: string;
   role: 'viewer' | 'editor';
 }
+export interface Branding {
+  name: string | null;
+  footer: string | null;
+  light: boolean;
+  dark: boolean;
+  /** Changes with every edit; added to the image address so browsers refetch. */
+  rev: number;
+}
 export interface AuthProviders {
   local: boolean;
   registration: boolean;
@@ -505,6 +513,14 @@ export const api = {
   adminResetSyncClient: (p: SyncProvider) => request<SyncClientAdmin>('DELETE', `/api/admin/sync/${p}`),
   adminMail: () => request<MailAdminStatus>('GET', '/api/admin/mail'),
   adminSaveMail: (m: { host: string; port: number; user: string; password: string; from: string }) => request<MailAdminStatus>('PUT', '/api/admin/mail', m),
+  branding: () => request<Branding>('GET', '/api/branding', undefined, { auth: false }),
+  adminSaveBranding: (b: { name: string | null; footer: string | null }) => request<Branding>('PUT', '/api/admin/branding', b),
+  adminUploadLogo: async (variant: 'light' | 'dark', file: File): Promise<Branding> => {
+    const res = await fetch(`/api/admin/branding/logo/${variant}`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': file.type }, body: file });
+    if (!res.ok) throw await toError(res);
+    return (await res.json()) as Branding;
+  },
+  adminRemoveLogo: (variant: 'light' | 'dark') => request<Branding>('DELETE', `/api/admin/branding/logo/${variant}`),
   adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),
   adminLicense: () => request<LicenseStatus>('GET', '/api/admin/license'),
   adminSaveLicense: (license: string) => request<LicenseStatus>('PUT', '/api/admin/license', { license }),

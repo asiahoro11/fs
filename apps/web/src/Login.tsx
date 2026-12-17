@@ -3,7 +3,22 @@ import { api, setToken, type AuthProviders, type SignInStep, type User } from '.
 import { navigate } from './router';
 import { useT } from './i18n';
 import { BindTotp } from './Security';
-import { LangSwitch } from './ui';
+import { AuthFooter, AuthHero } from './brand';
+import { Icon, LangSwitch } from './ui';
+
+/** Password box with a button that shows the text while it is held on. */
+function PasswordInput(p: { value: string; onChange: (v: string) => void; autoComplete: string; minLength?: number }) {
+  const { t } = useT();
+  const [shown, setShown] = useState(false);
+  return (
+    <span className="pw-wrap">
+      <input type={shown ? 'text' : 'password'} value={p.value} onChange={(e) => p.onChange(e.target.value)} autoComplete={p.autoComplete} minLength={p.minLength} required />
+      <button type="button" className="icon-btn pw-toggle" aria-label={shown ? t('hidePassword') : t('showPassword')} title={shown ? t('hidePassword') : t('showPassword')} aria-pressed={shown} onClick={() => setShown(!shown)}>
+        <Icon name={shown ? 'eyeOff' : 'eye'} />
+      </button>
+    </span>
+  );
+}
 
 export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; initialError?: string }) {
   const { t, err } = useT();
@@ -61,6 +76,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
             setBusy(false);
           }}
         >
+          <AuthHero />
           <h1>{t('forgotTitle')}</h1>
           <p className="muted">{t('forgotBody')}</p>
           <label className="field">
@@ -78,6 +94,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
           </button>
         </form>
         <LangSwitch />
+        <AuthFooter />
       </main>
     );
   }
@@ -115,6 +132,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
             }
           }}
         >
+          <AuthHero />
           <h1>{t('twoFactorVerifyTitle')}</h1>
           <p className="muted">{t('twoFactorVerifyBody')}</p>
           <label className="field">
@@ -142,6 +160,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
           </button>
         </form>
         <LangSwitch />
+        <AuthFooter />
       </main>
     );
   }
@@ -188,7 +207,8 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
           }
         }}
       >
-        <h1>{signUp ? t('signUp') : t('signIn')}</h1>
+        <AuthHero sub={signUp ? undefined : t('signInSub')} />
+        <h1 className={signUp ? undefined : 'sr-only'}>{signUp ? t('signUp') : t('signIn')}</h1>
 
         {oidc.map((p) => (
           <a key={p.id} className="button primary block sso-btn" href="/api/auth/oidc/login">
@@ -227,13 +247,11 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
             )}
             <label className="field">
               <span>{t('password')}</span>
-              <input
-                type="password"
+              <PasswordInput
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={setPassword}
                 autoComplete={signUp ? 'new-password' : 'current-password'}
                 minLength={signUp ? 8 : undefined}
-                required
               />
               {signUp && <small className="muted">{t('passwordHint')}</small>}
             </label>
@@ -269,6 +287,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
         )}
       </form>
       <LangSwitch />
+      <AuthFooter />
     </main>
   );
 }
@@ -287,6 +306,7 @@ export function ResetPassword() {
     return (
       <main className="auth">
         <div className="card">
+          <AuthHero />
           <h1>{t('resetDoneTitle')}</h1>
           <p>{t('resetDoneBody')}</p>
           <button type="button" className="primary block" onClick={() => navigate('/')}>
@@ -294,6 +314,7 @@ export function ResetPassword() {
           </button>
         </div>
         <LangSwitch />
+        <AuthFooter />
       </main>
     );
   }
@@ -316,6 +337,7 @@ export function ResetPassword() {
           }
         }}
       >
+        <AuthHero />
         <h1>{t('resetTitle')}</h1>
         <label className="field">
           <span>{t('resetNewPassword')}</span>
@@ -337,6 +359,7 @@ export function ResetPassword() {
         </button>
       </form>
       <LangSwitch />
+      <AuthFooter />
     </main>
   );
 }

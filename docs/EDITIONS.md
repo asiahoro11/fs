@@ -18,4 +18,4 @@ The Pro features are not in this source code at all. Some documents (the user ma
 
 The web app still contains a few interface strings and the LDAP / OpenID sign-in form of the Pro features; they are never shown because the server does not offer those sign-in methods.
 
-Made from the full edition at revision 4fad6b4 by `tools/make-community.mjs`.
+Made from the full edition at revision 3e8cc5e by `tools/make-community.mjs`.

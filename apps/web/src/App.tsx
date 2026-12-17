@@ -14,7 +14,9 @@ import { PublicShare } from './PublicShare';
 import { formatSize } from './format';
 import { navigate, parse, usePath } from './router';
 import { UploadProvider } from './uploads';
-import { Icon, LangSwitch, useToast, type IconName } from './ui';
+import { Logo, useBrandName, useShowName } from './brand';
+import { UserMenu } from './UserMenu';
+import { Icon, useToast, type IconName } from './ui';
 
 export function App() {
   const { t } = useT();
@@ -165,6 +167,8 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [twoFactor, setTwoFactor] = useState(!!user.twoFactor);
   const features = useFeatures();
+  const brandName = useBrandName();
+  const showBrandName = useShowName();
   const held = useRecoveryCount(!!features.office);
   const path = usePath();
   const route = parse(path);
@@ -181,7 +185,8 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <Icon name="folder" size={22} /> {t('appName')}
+          <Logo size={32} />
+          {showBrandName ? <span className="brand-name">{brandName}</span> : <span className="sr-only">{brandName}</span>}
         </div>
         <nav aria-label="Main">
           {items.map((i, n) => (
@@ -204,19 +209,7 @@ function Shell({ user, onLogout, children }: { user: User; onLogout: () => void;
           <StorageMeter />
         </div>
         <div className="sidebar-foot">
-          <LangSwitch />
-          <div className="me">
-            <div className="who">
-              <strong>{user.name}</strong>
-              <small>{user.email}</small>
-            </div>
-            <button type="button" className="icon-btn" aria-label={t('twoFactorMenu')} title={`${t('twoFactorMenu')} · ${t('twoFactorTitle')}: ${twoFactor ? t('twoFactorOn') : t('twoFactorOff')}`} onClick={() => setSecurity(true)}>
-              <Icon name="shield" />
-            </button>
-            <button type="button" className="icon-btn" aria-label={t('signOut')} title={t('signOut')} onClick={onLogout}>
-              <Icon name="logout" />
-            </button>
-          </div>
+          <UserMenu user={user} twoFactor={twoFactor} onSecurity={() => setSecurity(true)} onLogout={onLogout} />
         </div>
       </aside>
       <main className="content">{children}</main>

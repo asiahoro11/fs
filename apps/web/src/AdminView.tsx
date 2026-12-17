@@ -5,9 +5,10 @@ import { useT } from './i18n';
 import { fromBytes, toBytes, type QuotaUnit } from './quotaUnits';
 import { HostTab } from './HostTab';
 import { AdvancedTab } from './AdvancedTab';
+import { AppearanceTab } from './AppearanceTab';
 import { ConfirmDialog, Icon, Modal, useToast } from './ui';
 
-type Tab = 'users' | 'groups' | 'audit' | 'overview' | 'host' | 'advanced';
+type Tab = 'users' | 'groups' | 'audit' | 'overview' | 'host' | 'branding' | 'advanced';
 
 /** Back office for administrators: users, storage quotas, roles, account status, audit trail, maintenance. */
 export function AdminView({ me }: { me: User }) {
@@ -22,9 +23,9 @@ export function AdminView({ me }: { me: User }) {
         <h1>{t('admin')}</h1>
       </div>
       <div role="tablist" className="tabs admin-tabs">
-        {(['host', 'users', 'groups', 'audit', 'overview', 'advanced'] as const).map((k) => (
+        {(['host', 'users', 'groups', 'audit', 'overview', 'branding', 'advanced'] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'active' : undefined} onClick={() => setTab(k)}>
-            {t(k === 'users' ? 'adminUsers' : k === 'groups' ? 'adminGroups' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : k === 'advanced' ? 'adminAdvanced' : 'adminHost')}
+            {t(k === 'users' ? 'adminUsers' : k === 'groups' ? 'adminGroups' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : k === 'advanced' ? 'adminAdvanced' : k === 'branding' ? 'adminBranding' : 'adminHost')}
           </button>
         ))}
       </div>
@@ -33,6 +34,7 @@ export function AdminView({ me }: { me: User }) {
       {tab === 'audit' && <AuditTab />}
       {tab === 'overview' && <OverviewTab />}
       {tab === 'host' && <HostTab />}
+      {tab === 'branding' && <AppearanceTab />}
       {tab === 'advanced' && <AdvancedTab />}
     </div>
   );
