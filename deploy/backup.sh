@@ -65,6 +65,7 @@ log "database -> $OUT ($(du -h "$OUT" | cut -f1))"
 
 # 2. stored files (additive)
 if [ "${FS_STORAGE:-local}" = "local" ]; then
+  mkdir -p "$DATA/blobs" "$DEST/blobs"   # a fresh install has no stored files yet; that is a valid, empty state
   if command -v rsync >/dev/null; then rsync -a "$DATA/blobs/" "$DEST/blobs/"; else cp -an "$DATA/blobs/." "$DEST/blobs/"; fi
   log "blobs -> $DEST/blobs ($(du -sh "$DEST/blobs" | cut -f1), $(find "$DEST/blobs" -type f | wc -l) files)"
 else

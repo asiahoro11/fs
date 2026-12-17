@@ -114,6 +114,8 @@ export interface Ctx {
   mail?: (message: { to: string; subject: string; text: string }) => Promise<void>;
   /** Supplied by the server: re-reads the mail settings (UI > private file > environment) and swaps `mail` without a restart. */
   mailControl?: MailControl;
+  /** Overrides for the update code (tests, unusual installs): see `UpdateEnv` in update.ts. */
+  updateEnv?: Partial<import('./update').UpdateEnv>;
 }
 
 /** Where the mail settings in force come from: saved in the admin UI, the private file, the environment, or nowhere (mail off). */

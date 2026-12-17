@@ -17,6 +17,7 @@
 | 在 Linux 伺服器上安裝：systemd、HTTPS 與反向代理（含 WebDAV 需要的設定）、第一次登入後在「進階設定」完成設定、開放註冊與寄信、備份與還原、升級與回滾、常見問題 | [安裝與維運手冊](docs/INSTALL.md) | [INSTALL.en.md](docs/INSTALL.en.md) |
 | 從自己的電腦用 `deploy.sh` 部署、每日備份與還原 | [deploy/README.zh-TW.md](deploy/README.zh-TW.md) | [deploy/README.md](deploy/README.md) |
 | 硬體需求：CPU、記憶體、磁碟建議 | [硬體需求](docs/HARDWARE.md) | [HARDWARE.en.md](docs/HARDWARE.en.md) |
+| 更新：檢查新版本、一鍵更新、還原、發行更新 | [UPDATE.md](docs/UPDATE.md) | [UPDATE.md](docs/UPDATE.md) |
 | 轉移到新主機：要搬什麼、還原、網址變更、切換檢查清單 | [轉移主機](docs/MIGRATION.md) | [MIGRATION.en.md](docs/MIGRATION.en.md) |
 | 線上編輯 Word / Excel / PowerPoint（OnlyOffice） | [ONLYOFFICE.zh-TW.md](docs/ONLYOFFICE.zh-TW.md) | [ONLYOFFICE.md](docs/ONLYOFFICE.md) |
 | 改用 PostgreSQL | [POSTGRES.zh-TW.md](docs/POSTGRES.zh-TW.md) | [POSTGRES.md](docs/POSTGRES.md) |

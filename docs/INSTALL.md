@@ -233,6 +233,7 @@ chmod 600 ~/.fs-smtp
 - 檢查備份：`bash ~/fs-app/deploy/backup.sh --check`；立即執行一次：`systemctl --user start fs-backup`。
 - **備份不包含**：`~/.fs-smtp`（寄信密碼）、`FS_DATA_DIR/fonts/`（中文 PDF 字型，第 4.1 節可重新下載）。這些請自行保管，或還原後重新設定。其他在網頁儲存的設定（登入 SSO、雲端同步、郵件…）都在資料庫裡，會隨資料庫備份。
 - 還原步驟見 [deploy/README.md](../deploy/README.zh-TW.md) 的 Restore 一節。**請在備用機器上實際還原一次**。
+- 更新版本：管理後台的「更新」分頁可一鍵更新，見 [UPDATE.md](UPDATE.md)。
 - 要搬到新主機：見 [MIGRATION.md](MIGRATION.md)。
 
 ## 9. 升級與回滾

@@ -61,6 +61,23 @@ export interface Branding {
   /** Changes with every edit; added to the image address so browsers refetch. */
   rev: number;
 }
+export interface UpdateStatus {
+  current: { version: string; revision: string | null };
+  source: { url: string; isDefault: boolean; defaultUrl: string; extraKeys: string[] };
+  canApply: boolean;
+  reason: 'not_supervised' | 'data_inside_app' | 'no_tar' | null;
+  hasPrevious: boolean;
+}
+export interface UpdateCheck {
+  version: string;
+  releasedAt: string | null;
+  notes: string | null;
+  notesUrl: string | null;
+  size: number;
+  newer: boolean;
+  verified: boolean;
+  checkedAt: number;
+}
 export interface AuthProviders {
   local: boolean;
   registration: boolean;
@@ -377,6 +394,11 @@ export const api = {
     return (await res.json()) as Branding;
   },
   adminRemoveLogo: (variant: 'light' | 'dark') => request<Branding>('DELETE', `/api/admin/branding/logo/${variant}`),
+  adminUpdate: () => request<UpdateStatus>('GET', '/api/admin/update'),
+  adminSaveUpdateSource: (b: { url: string | null; keys: string[] }) => request<UpdateStatus>('PUT', '/api/admin/update', b),
+  adminCheckUpdate: () => request<UpdateCheck>('POST', '/api/admin/update/check', {}),
+  adminApplyUpdate: (version: string) => request<{ from: string; to: string }>('POST', '/api/admin/update/apply', { version }),
+  adminRollbackUpdate: () => request<{ to: string }>('POST', '/api/admin/update/rollback', {}),
   adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),
   adminTestMail: (to?: string) => request<void>('POST', '/api/admin/mail/test', to ? { to } : {}),
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),

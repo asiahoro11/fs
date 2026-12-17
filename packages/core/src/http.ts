@@ -7,6 +7,7 @@ import { requireRole } from './acl';
 import * as admin from './admin';
 import * as mailsettings from './mailsettings';
 import * as branding from './branding';
+import * as update from './update';
 import { hostStatus } from './hoststatus';
 import { authenticate, login, logout, register, setUsername } from './auth';
 import { beginTwoFactorSetup, beginTwoFactorSetupByChallenge, completeTwoFactorLogin, completeTwoFactorSetup, disableTwoFactor, enableTwoFactor, recoveryCodesLeft } from './twofactor';
@@ -786,6 +787,18 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
     if (v !== 'light' && v !== 'dark') throw new AppError(404, 'not_found', 'No such logo');
     return c.json(await branding.removeLogo(ctx, actor, v));
   });
+  // Updates: look at a signed manifest on the configured server, then download, verify and put the new version in place.
+  app.get('/api/admin/update', async (c) => c.json(await update.updateStatus(ctx, adminOnly(c))));
+  app.put('/api/admin/update', async (c) => {
+    const input = await body(c, z.object({ url: z.string().max(1000).nullable(), keys: z.array(z.string().max(100)).max(10) }));
+    return c.json(await update.saveUpdateSource(ctx, adminOnly(c), input));
+  });
+  app.post('/api/admin/update/check', async (c) => c.json(await update.checkForUpdate(ctx, adminOnly(c))));
+  app.post('/api/admin/update/apply', async (c) => {
+    const { version } = await body(c, z.object({ version: z.string().max(60) }));
+    return c.json(await update.applyUpdate(ctx, adminOnly(c), version), 202);
+  });
+  app.post('/api/admin/update/rollback', async (c) => c.json(await update.rollbackUpdate(ctx, adminOnly(c)), 202));
   app.get('/api/admin/users', async (c) => c.json({ users: await admin.listUsers(ctx, adminOnly(c)) }));
   app.post('/api/admin/users', async (c) => {
     const input = await body(

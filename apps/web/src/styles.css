@@ -1916,3 +1916,58 @@ td.nowrap {
     width: 100%;
   }
 }
+
+.update-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0 0 1rem;
+}
+.update-facts dt {
+  color: var(--muted);
+}
+.update-facts dd {
+  margin: 0;
+}
+.update-result {
+  margin: 1.25rem 0;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  max-width: 40rem;
+}
+.update-result.newer {
+  border-color: var(--accent);
+}
+.update-result h3 {
+  margin: 1rem 0 0.4rem;
+  font-size: 0.95rem;
+}
+.update-notes {
+  margin: 0 0 1rem;
+  padding: 0.75rem;
+  max-height: 14rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--surface-2);
+  border-radius: 8px;
+  font: inherit;
+}
+.ok-text {
+  color: var(--ok);
+}
+.update-source {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+.update-source textarea {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+.update-restarting {
+  text-align: center;
+  padding: 4rem 1rem;
+}

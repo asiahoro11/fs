@@ -15,6 +15,7 @@ Every guide comes in English and Traditional Chinese, with a link to the other l
 | Install on a Linux server: systemd, HTTPS and the reverse proxy (including what WebDAV needs), first settings under Admin → Advanced, sign-up approval and mail, backup and restore, upgrade and rollback, common problems | [INSTALL.en.md](docs/INSTALL.en.md) | [INSTALL.md](docs/INSTALL.md) |
 | Deploy from your computer with `deploy.sh`, daily backups and restore | [deploy/README.md](deploy/README.md) | [deploy/README.zh-TW.md](deploy/README.zh-TW.md) |
 | Hardware needs (CPU, memory, disk) | [HARDWARE.en.md](docs/HARDWARE.en.md) | [HARDWARE.md](docs/HARDWARE.md) |
+| Updates: check, one-click update, go back, publish releases | [UPDATE.md](docs/UPDATE.md) | [UPDATE.md](docs/UPDATE.md) |
 | Move to a new host: what to copy, restore, URL changes, cut-over checklist | [MIGRATION.en.md](docs/MIGRATION.en.md) | [MIGRATION.md](docs/MIGRATION.md) |
 | Edit Word / Excel / PowerPoint online (OnlyOffice) | [ONLYOFFICE.md](docs/ONLYOFFICE.md) | [ONLYOFFICE.zh-TW.md](docs/ONLYOFFICE.zh-TW.md) |
 | Use PostgreSQL instead of SQLite | [POSTGRES.md](docs/POSTGRES.md) | [POSTGRES.zh-TW.md](docs/POSTGRES.zh-TW.md) |

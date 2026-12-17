@@ -24,4 +24,5 @@ export { notifyOnApproval, notifyAdminsOfSignup, type MailMessage, type MailSend
 export { passwordResetAvailable } from './passwordreset';
 export * as mailsettings from './mailsettings';
 export * as branding from './branding';
+export * as update from './update';
 export { loadStoredSmtp, SMTP_DEFAULTS, type SmtpSettings } from './mailsettings';

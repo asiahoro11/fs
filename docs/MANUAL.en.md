@@ -542,7 +542,7 @@ A PDF that contains Chinese text needs a Chinese font on the server (the adminis
 
 ## 12. For administrators: the Admin area
 
-Only administrators see "Admin" in the sidebar. It has seven tabs: **Host status, Users, Groups, Audit log, Overview, Appearance, Advanced**.
+Only administrators see "Admin" in the sidebar. It has eight tabs: **Host status, Users, Groups, Audit log, Overview, Appearance, Updates, Advanced**.
 
 > To protect the system, the server enforces some safeguards: you cannot disable or demote **yourself**; the **last** active administrator cannot be removed; a disabled account is signed out at once and cannot sign in by any means (password, LDAP, SSO), but its files and shares stay exactly as they were.
 
@@ -650,6 +650,12 @@ The "Appearance" tab lets you use your own branding. **Changes apply at once, no
 - **Sign-in page footer**: one line under the sign-in card, for example your organisation and a support address. Optional.
 
 The logo appears in three places: the **sign-in page** (top of the card), the **menu at the top left** and the **browser tab icon**. An SVG that contains a script is refused.
+
+### 12.8 Updates
+
+The "Updates" tab shows the installed version; only when you press **Check for updates** does it contact the update server (it never connects by itself). A new version is listed with its notes and the result of the signature check. When the signature is valid and this installation meets the requirements, **Update now** is offered: the server makes a backup, installs the update and restarts, and the page reloads by itself after about a minute. If something is wrong afterwards, press **Go back to the previous version**.
+
+The update server address can be changed to your own, and extra trusted signing keys can be added; an update without a valid signature is never installed. The requirements, going back, and publishing your own updates are in [UPDATE.en.md](UPDATE.en.md).
 
 ---
 
