@@ -14,7 +14,7 @@
     "@fs/core": "*",
     "@fs/onlyoffice": "*",
     "@fs/storage-s3": "*",
-    "@hono/node-server": "^1.19.0",
+    "@hono/node-server": "^2.1.13",
     "nodemailer": "^10.6.2",
     "tsx": "^4.20.0"
   },

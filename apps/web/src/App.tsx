@@ -16,20 +16,14 @@ import { navigate, parse, usePath } from './router';
 import { UploadProvider } from './uploads';
 import { Logo, useBrandName, useShowName } from './brand';
 import { UserMenu } from './UserMenu';
-import { Icon, useToast, type IconName } from './ui';
+import { Icon, type IconName } from './ui';
 
 export function App() {
   const { t } = useT();
   const path = usePath();
   const route = parse(path);
   const [user, setUser] = useState<User | null>(null);
-  // Returning from single sign-on: /?sso=<one-time code> (or ?sso_error=<code>). Read once, then clean the URL.
-  const [sso] = useState(() => {
-    const q = new URLSearchParams(location.search);
-    return { code: q.get('sso'), error: q.get('sso_error') ?? undefined };
-  });
-  const [ssoError, setSsoError] = useState<string | undefined>(sso.error);
-  const [checking, setChecking] = useState(hasToken() || !!sso.code);
+  const [checking, setChecking] = useState(hasToken());
   // What the server offers (e.g. the office editor). Routes wait for it, so /edit/:id picks the right editor.
   const [features, setFeatures] = useState<Features | null>(null);
   useEffect(() => {
@@ -45,15 +39,6 @@ export function App() {
       setToken(null);
       setUser(null);
     });
-    if (sso.code || sso.error) history.replaceState(null, '', location.pathname);
-    if (sso.code) {
-      api
-        .ssoExchange(sso.code)
-        .then((r) => (setToken(r.token), setUser(r.user)))
-        .catch(() => setSsoError('login_expired'))
-        .finally(() => setChecking(false));
-      return;
-    }
     if (!hasToken()) return;
     api
       .me()
@@ -65,7 +50,7 @@ export function App() {
   if (route.page === 'public') return <PublicShare token={route.token} />;
   if (route.page === 'reset') return <ResetPassword />;
   if (checking) return null;
-  if (!user) return <Login onLogin={setUser} initialError={ssoError} />;
+  if (!user) return <Login onLogin={setUser} />;
   if (!features) return null;
 
   return (
@@ -154,17 +139,6 @@ function useRecoveryCount(enabled: boolean): number {
 function Shell({ user, onLogout, children }: { user: User; onLogout: () => void; children: React.ReactNode }) {
   const { t } = useT();
   const [security, setSecurity] = useState(false);
-  // Google sends the person back to /?sync=<result>: show the sync dialog with the outcome, then tidy the address.
-  const toast = useToast();
-  useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
-    const r = q.get('sync');
-    if (!r) return;
-    const known = ['connected', 'denied', 'expired', 'error'];
-    toast(t(`syncResult_${known.includes(r) ? r : 'error'}` as 'syncResult_error'), r === 'connected' ? undefined : 'error');
-    q.delete('sync');
-    window.history.replaceState(null, '', `${window.location.pathname}${q.size ? `?${q}` : ''}${window.location.hash}`);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [twoFactor, setTwoFactor] = useState(!!user.twoFactor);
   const features = useFeatures();
   const brandName = useBrandName();

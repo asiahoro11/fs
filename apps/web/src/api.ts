@@ -4,19 +4,6 @@ import type { PauseControl } from './pause';
 export type Role = 'viewer' | 'editor' | 'owner';
 export type BlankKind = 'docx' | 'xlsx' | 'pptx' | 'txt';
 
-export interface DavPassword {
-  id: string;
-  label: string;
-  createdAt: number;
-  lastUsedAt: number | null;
-}
-export interface DavInfo {
-  url: string;
-  login: string;
-  sharedName: string;
-  passwords: DavPassword[];
-}
-
 export interface User {
   id: string;
   email: string;
@@ -90,14 +77,6 @@ export interface RecoveryEntry {
   createdAt: number;
   baseVersion: number;
 }
-export interface LicenseStatus {
-  state: 'none' | 'valid' | 'expired' | 'invalid';
-  source: 'saved' | 'env' | 'none';
-  problem?: string;
-  license?: { id: string; customer: string; features: string[]; issuedAt: string; expiresAt: string | null };
-  active: string[];
-  all: Array<{ id: 'sso' | 'sync' | 'agent'; name: string; on: boolean }>;
-}
 export interface MailAdminStatus {
   source: 'ui' | 'file' | 'env' | 'none';
   error?: string;
@@ -105,105 +84,6 @@ export interface MailAdminStatus {
   hasSaved: boolean;
   defaults: { port: number };
   available: boolean;
-}
-export type AgentLevel = 'read' | 'write' | 'delete';
-export interface AgentStatus { telegram: boolean; discord: boolean; line: boolean; voice: boolean; model: string | null; effort: string | null; provider?: string | null }
-export interface AgentGrant { id: string; label: string; level: AgentLevel; rootNodeId: string; createdAt: number; expiresAt: number; revokedAt: number | null; folderPath: string | null }
-export interface AgentChat { channel: string; chatId: string; grantId: string; label: string; createdAt: number }
-export interface AgentAudit { id: string; grantId: string | null; action: string; detail: string | null; outcome: string; at: number }
-export interface AgentPending { id: string; grantId: string; grantLabel: string; summary: string; expiresAt: number }
-export type SsoKind = 'oidc' | 'ldap';
-export interface OidcForm { label: string; issuer: string; clientId: string; clientSecret?: string; allowedDomains: string; requireVerifiedEmail: boolean; autoProvision: boolean; linkByEmail: boolean; adminClaim: string; adminValue: string }
-export interface LdapForm { label: string; preset: 'ad' | 'openldap' | 'custom'; url: string; startTls: boolean; allowInsecure: boolean; baseDn: string; bindDn: string; bindPassword?: string; userFilter: string; requiredGroupDn: string; adminGroupDn: string; caPem: string; rejectUnauthorized: boolean; autoProvision: boolean; linkByEmail: boolean }
-export interface SsoMethod { source: 'ui' | 'env' | 'none'; form: OidcForm | LdapForm | null; hasSecret: boolean }
-export interface SsoOverview { publicUrl: string; redirectUri: string | null; localLogin: boolean; oidc: SsoMethod; ldap: SsoMethod }
-export type AgentChannelName = 'telegram' | 'discord' | 'line' | 'ai';
-export interface AgentAdminSettings {
-  channels: Record<AgentChannelName, { configured: boolean; source: 'file' | 'env' | 'none' }>;
-  agentError: string | null;
-  defaults: { model: string; effort: string };
-  /** What the AI uses now (never a secret). */
-  ai: { provider: AiProvider; baseUrl: string; model: string; effort: string; hasKey: boolean };
-}
-/** A person's own AI account for their chats (the key is never sent back). */
-export interface MyAi {
-  provider: 'anthropic' | 'openai' | 'gemini' | 'openrouter';
-  model: string;
-  effort: string;
-  hasKey: true;
-}
-export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'custom';
-export interface McpKey { id: string; label: string; createdAt: number; lastUsedAt: number | null; revokedAt: number | null }
-
-export interface SyncPairDto {
-  id: string;
-  provider: string;
-  localNodeId: string;
-  localName: string;
-  remoteRoot: string;
-  enabled: boolean;
-  lastRunAt: number | null;
-  lastError: string | null;
-  items: number;
-  running: boolean;
-  direction: SyncDirection;
-  /** The connection's own schedule in minutes: null = the default, 0 = manual only. */
-  intervalMin: number | null;
-  /** What actually applies (default and the administrator's minimum included); 0 = manual only. */
-  effectiveIntervalMin: number;
-  nextRunAt: number | null;
-  exclude: SyncExclude;
-  notify: boolean;
-}
-export type SyncDirection = 'both' | 'up' | 'down';
-export interface SyncExclude { patterns: string[]; maxFileMb: number | null }
-/** What a person chooses for one connection. */
-export interface SyncOptions { direction: SyncDirection; intervalMin: number | null; exclude: SyncExclude; notify: boolean }
-export interface SyncRunDto {
-  id: string;
-  cause: 'schedule' | 'manual' | 'connect';
-  startedAt: number;
-  finishedAt: number;
-  uploaded: number;
-  downloaded: number;
-  conflicts: number;
-  trashedRemote: number;
-  trashedLocal: number;
-  deletionsHeld: boolean;
-  error: string | null;
-  errors: string[];
-}
-export interface SyncRules { defaultIntervalMin: number | null; minIntervalMin: number; exclude: SyncExclude; notifyAdmins: boolean; serverDefaultMin: number }
-export interface SyncReportDto {
-  uploaded: number;
-  downloaded: number;
-  conflicts: number;
-  trashedRemote: number;
-  trashedLocal: number;
-  errors: string[];
-  deletionsHeld: boolean;
-}
-export type SyncProvider = 'google' | 'm365';
-export interface SyncState {
-  google: { available: boolean };
-  m365: { available: boolean };
-  /** May this person use cloud sync (an administrator can limit it to some groups)? */
-  allowed: boolean;
-  restricted: boolean;
-  /** The groups a connected folder can be shared with. */
-  shareGroups: Array<{ id: string; name: string }>;
-  /** The schedule a connection without its own gets (0 = manual only), and the shortest one allowed. */
-  schedule: { defaultIntervalMin: number; minIntervalMin: number };
-  /** Left out of every connection by the administrator. */
-  adminExclude: SyncExclude;
-  pairs: SyncPairDto[];
-}
-export interface SyncAccess { groupIds: string[]; groups: Array<{ id: string; name: string }> }
-export interface SyncPairAdmin { id: string; provider: SyncProvider; user: string; email: string; folder: string; enabled: boolean; lastRunAt: number | null; lastError: string | null; items: number; running: boolean; direction: SyncDirection; intervalMin: number | null; effectiveIntervalMin: number }
-export interface SyncClientAdmin {
-  configured: boolean;
-  source: 'ui' | 'env' | 'none';
-  redirectUri: string | null;
 }
 export interface HostStatus {
   at: number;
@@ -399,13 +279,7 @@ export const api = {
   adminResetTwoFactor: (id: string) => request<void>('POST', `/api/admin/users/${id}/reset-2fa`, {}),
   logout: () => request<void>('POST', '/api/auth/logout'),
   authProviders: () => request<AuthProviders>('GET', '/api/auth/providers', undefined, { auth: false }),
-  ldapLogin: (username: string, password: string) =>
-    request<{ token: string; user: User }>('POST', '/api/auth/ldap/login', { username, password }, { auth: false }),
-  ssoExchange: (code: string) => request<{ token: string; user: User }>('POST', '/api/auth/sso/exchange', { code }, { auth: false }),
   me: () => request<{ user: User; storage: Storage; features: Features }>('GET', '/api/me'),
-  davInfo: () => request<DavInfo>('GET', '/api/webdav'),
-  davCreatePassword: (label: string) => request<{ password: string; info: DavPassword }>('POST', '/api/webdav/passwords', { label }),
-  davRevokePassword: (id: string) => request<void>('DELETE', `/api/webdav/passwords/${enc(id)}`),
   publicOfficeConfig: (token: string, id: string, pw: string | undefined, lang: string) =>
     request<{ documentServerUrl: string; canEdit: boolean; config: Record<string, unknown> }>(
       'GET',
@@ -493,24 +367,6 @@ export const api = {
   addSubgroup: (id: string, groupId: string) => request<{ subgroup: SubgroupDto }>('POST', `/api/groups/${id}/subgroups`, { groupId }),
   removeSubgroup: (id: string, childId: string) => request<void>('DELETE', `/api/groups/${id}/subgroups/${childId}`),
   adminHost: () => request<HostStatus>('GET', '/api/admin/host'),
-  syncState: () => request<SyncState>('GET', '/api/sync'),
-  syncConnect: (provider: SyncProvider, localNodeId: string, remote: string, share: { groupId: string; role: 'viewer' | 'editor' } | undefined, options: SyncOptions) =>
-    request<{ url: string }>('POST', `/api/sync/${provider}/connect`, { localNodeId, remote, ...(share ? { shareGroupId: share.groupId, shareRole: share.role } : {}), ...options }),
-  syncSetOptions: (id: string, options: Partial<SyncOptions>) => request<void>('PATCH', `/api/sync/pairs/${id}`, options),
-  syncRuns: (id: string) => request<{ runs: SyncRunDto[] }>('GET', `/api/sync/pairs/${id}/runs`),
-  adminSyncRuns: (id: string) => request<{ runs: SyncRunDto[] }>('GET', `/api/admin/sync-pairs/${id}/runs`),
-  adminSyncRules: () => request<SyncRules>('GET', '/api/admin/sync-rules'),
-  adminSaveSyncRules: (r: Omit<SyncRules, 'serverDefaultMin'>) => request<SyncRules>('PUT', '/api/admin/sync-rules', r),
-  adminSyncAccess: () => request<SyncAccess>('GET', '/api/admin/sync-access'),
-  adminSaveSyncAccess: (groupIds: string[]) => request<SyncAccess>('PUT', '/api/admin/sync-access', { groupIds }),
-  adminSyncPairs: () => request<{ pairs: SyncPairAdmin[] }>('GET', '/api/admin/sync-pairs'),
-  syncRun: (id: string) => request<{ report: SyncReportDto | null }>('POST', `/api/sync/pairs/${id}/run`),
-  syncSetEnabled: (id: string, enabled: boolean) => request<void>('PATCH', `/api/sync/pairs/${id}`, { enabled }),
-  syncRemove: (id: string) => request<void>('DELETE', `/api/sync/pairs/${id}`),
-  adminSyncClient: (p: SyncProvider) => request<SyncClientAdmin>('GET', `/api/admin/sync/${p}`),
-  adminSaveSyncClient: (p: SyncProvider, clientId: string, clientSecret: string, tenant?: string) =>
-    request<SyncClientAdmin>('PUT', `/api/admin/sync/${p}`, { clientId, clientSecret, ...(tenant ? { tenant } : {}) }),
-  adminResetSyncClient: (p: SyncProvider) => request<SyncClientAdmin>('DELETE', `/api/admin/sync/${p}`),
   adminMail: () => request<MailAdminStatus>('GET', '/api/admin/mail'),
   adminSaveMail: (m: { host: string; port: number; user: string; password: string; from: string }) => request<MailAdminStatus>('PUT', '/api/admin/mail', m),
   branding: () => request<Branding>('GET', '/api/branding', undefined, { auth: false }),
@@ -522,34 +378,7 @@ export const api = {
   },
   adminRemoveLogo: (variant: 'light' | 'dark') => request<Branding>('DELETE', `/api/admin/branding/logo/${variant}`),
   adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),
-  adminLicense: () => request<LicenseStatus>('GET', '/api/admin/license'),
-  adminSaveLicense: (license: string) => request<LicenseStatus>('PUT', '/api/admin/license', { license }),
-  adminRemoveLicense: () => request<LicenseStatus>('DELETE', '/api/admin/license'),
   adminTestMail: (to?: string) => request<void>('POST', '/api/admin/mail/test', to ? { to } : {}),
-  adminSso: () => request<SsoOverview>('GET', '/api/admin/sso'),
-  adminSsoSave: (kind: SsoKind, form: OidcForm | LdapForm) => request<SsoOverview>('PUT', `/api/admin/sso/${kind}`, form),
-  adminSsoClear: (kind: SsoKind) => request<SsoOverview>('DELETE', `/api/admin/sso/${kind}`),
-  adminSsoTest: (kind: SsoKind, form: OidcForm | LdapForm) => request<{ ok: true }>('POST', `/api/admin/sso/${kind}/test`, form),
-  agentAdminSettings: () => request<AgentAdminSettings>('GET', '/api/agent/admin/settings'),
-  agentAdminSave: (name: AgentChannelName, body: Record<string, string>) => request<AgentAdminSettings & { bot?: string }>('PUT', `/api/agent/admin/channels/${name}`, body),
-  agentAdminClear: (name: AgentChannelName) => request<AgentAdminSettings>('DELETE', `/api/agent/admin/channels/${name}`),
-  myAi: () => request<{ ai: MyAi | null; reauth: { password: boolean; code: boolean } }>('GET', '/api/agent/my-ai'),
-  saveMyAi: (b: { provider: string; apiKey?: string; model?: string; effort?: string; password?: string; code?: string }) => request<{ ai: MyAi }>('PUT', '/api/agent/my-ai', b),
-  deleteMyAi: (proof: { password?: string; code?: string }) => request<void>('DELETE', '/api/agent/my-ai', proof),
-  testMyAi: () => request<{ ok: boolean; error?: string }>('POST', '/api/agent/my-ai/test'),
-  agentStatus: () => request<AgentStatus>('GET', '/api/agent/status'),
-  agentGrants: () => request<{ grants: AgentGrant[] }>('GET', '/api/agent/grants'),
-  agentCreateGrant: (b: { label: string; level: AgentLevel; nodeId: string; ttlDays: number }) => request<unknown>('POST', '/api/agent/grants', b),
-  agentRevokeGrant: (id: string) => request<void>('DELETE', `/api/agent/grants/${id}`),
-  agentPairing: (id: string) => request<{ code: string; expiresAt: number }>('POST', `/api/agent/grants/${id}/pairing`),
-  agentChats: () => request<{ chats: AgentChat[] }>('GET', '/api/agent/chats'),
-  agentUnlink: (channel: string, chatId: string) => request<void>('DELETE', `/api/agent/chats/${encodeURIComponent(channel)}/${encodeURIComponent(chatId)}`),
-  agentAudit: () => request<{ entries: AgentAudit[] }>('GET', '/api/agent/audit?limit=100'),
-  agentPending: () => request<{ pending: AgentPending[] }>('GET', '/api/agent/pending'),
-  agentDecide: (id: string, what: 'confirm' | 'cancel') => request<unknown>('POST', `/api/agent/pending/${id}/${what}`),
-  agentKeys: (grantId: string) => request<{ tokens: McpKey[] }>('GET', `/api/agent/grants/${grantId}/mcp-tokens`),
-  agentCreateKey: (grantId: string, label: string) => request<{ token: string }>('POST', `/api/agent/grants/${grantId}/mcp-tokens`, { label }),
-  agentRevokeKey: (id: string) => request<void>('DELETE', `/api/agent/mcp-tokens/${id}`),
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
   adminCreateUser: (u: { email: string; username?: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>

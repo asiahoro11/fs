@@ -41,7 +41,7 @@ Open the address your administrator gave you in a browser, enter your **sign-in 
 
 ![Sign-in page](manual-images/01-login.png)
 
-- The "Language" menu lets you switch between English and 繁體中文 (after signing in it is at the bottom left of the sidebar).
+- The "Language" menu lets you switch between English and 繁體中文 (after signing in it is in the account menu at the bottom left; on the sign-in page it is at the top right).
 - If your company uses single sign-on (SSO) or company accounts (LDAP), the sign-in page also shows a "Sign in with …" button. Use that.
 - If the administrator has set up email, the sign-in page also shows "**Forgot your password?**". Enter your email and you get a reset link (valid for 1 hour, usable once).
 
@@ -90,8 +90,7 @@ After you sign in, the **sidebar** is on the left and the **content area** on th
 | **AI assistant** | Ask an AI to tidy your files from a chat app such as Telegram, Discord or LINE; see [chapter 11](#11-ai-assistant-manage-your-files-from-a-chat-app) |
 | **Admin** | Only administrators see it (for administrators, "Cloud sync" and "AI assistant" live under Admin → "Advanced") |
 | "… used" under the sidebar | How much storage you use; if the administrator set a limit it shows the amount used out of the limit |
-| Shield icon at the bottom left | **Account security** (sign-in ID, two-step verification) |
-| Sign-out icon at the bottom left | Sign out |
+| Account block at the bottom left (avatar, name) | Click it to open the **account menu**: **language**, **account security** (sign-in ID, two-step verification) and **sign out** |
 
 ### The action icons on each row
 
@@ -350,7 +349,7 @@ Expanded:
 
 Two-step verification makes your account safer: even if someone learns your password, they cannot get in without the code on your phone.
 
-Click the **shield** icon at the bottom left (account security). At the top of the window is the **sign-in ID** (see [9.5](#95-set-a-sign-in-id-optional)); below it is two-step verification, and, where it is offered, "Mount as a network drive" at the bottom (see [9.6](#96-mount-as-a-network-drive-webdav)):
+Click the account block at the bottom left and choose "**Account security**". At the top of the window is the **sign-in ID** (see [9.5](#95-set-a-sign-in-id-optional)); below it is two-step verification, and, where it is offered, "Mount as a network drive" at the bottom (see [9.6](#96-mount-as-a-network-drive-webdav)):
 
 ![Account security](manual-images/21-security.png)
 
@@ -384,7 +383,7 @@ Contact an administrator. An administrator can **reset** your two-step verificat
 
 A sign-in ID is a name that is easier to remember than an email. Once set, you can sign in with **either the ID or your email** (your password and two-step verification stay the same).
 
-1. Click the shield icon at the bottom left, type it in the "Sign-in ID" field at the top, and press "Save".
+1. Click the account block at the bottom left, choose "Account security", type it in the "Sign-in ID" field at the top, and press "Save".
 2. Format: 3 to 32 characters, only letters, digits, dot (`.`), dash (`-`) and underscore (`_`), starting with a letter or digit. It is not case sensitive (`Alice` and `alice` are the same) and cannot be the same as someone else's.
 3. **You can set it only once yourself.** After that the field is locked; to change or remove it later, contact an administrator (in "Admin → Users" they press the "Sign-in ID" button on that row).
 
@@ -394,7 +393,7 @@ You can connect your files to a computer or phone and open, save and drag them i
 
 ![Mount as a network drive](manual-images/40-webdav.png)
 
-1. Click the shield icon at the bottom left and scroll to "**Mount as a network drive (WebDAV)**".
+1. Click the account block at the bottom left, choose "Account security" and scroll to "**Mount as a network drive (WebDAV)**".
 2. Enter a device name (for example "Office Mac") and press "**Create WebDAV password**". The password is **shown only once**; copy it straight into the next step. Make one per device; up to 10.
 3. Connect on the device with the address and user name shown in the window, and the WebDAV password (**not** your sign-in password):
    - **Mac**: Finder → "Go" → "Connect to Server" (⌘K).
@@ -543,7 +542,7 @@ A PDF that contains Chinese text needs a Chinese font on the server (the adminis
 
 ## 12. For administrators: the Admin area
 
-Only administrators see "Admin" in the sidebar. It has six tabs: **Host status, Users, Groups, Audit log, Overview, Advanced**.
+Only administrators see "Admin" in the sidebar. It has seven tabs: **Host status, Users, Groups, Audit log, Overview, Appearance, Advanced**.
 
 > To protect the system, the server enforces some safeguards: you cannot disable or demote **yourself**; the **last** active administrator cannot be removed; a disabled account is signed out at once and cannot sign in by any means (password, LDAP, SSO), but its files and shares stay exactly as they were.
 
@@ -642,6 +641,16 @@ WebDAV mounting needs no settings here: it is on when the licence covers it, and
 
 Settings saved on the web page **take priority over** the server's environment variables; pressing "Remove saved settings" returns to the environment-variable value. For details see SSO.md, GOOGLE-SYNC.md, M365-SYNC.md, AGENT.md and the [install manual](INSTALL.en.md).
 
+### 12.7 Appearance: logo, system name and sign-in footer
+
+The "Appearance" tab lets you use your own branding. **Changes apply at once, no restart needed**:
+
+- **Logo**: two slots, "Light mode" and "Dark mode (optional)". Press "Upload logo" and pick a file. SVG, PNG, JPEG and WebP work, up to 512 KB; an SVG, or a square PNG of at least 256 px, is best. Without a dark version the light one is used in dark mode too (upload a dark version if your logo disappears on a dark background). "Remove" returns to the built-in blue folder icon.
+- **System name**: shown on the sign-in page and at the top left, up to 40 characters; empty uses the built-in name. When a logo is uploaded and no name is typed, only the logo is shown (good for a logo that already contains the name).
+- **Sign-in page footer**: one line under the sign-in card, for example your organisation and a support address. Optional.
+
+The logo appears in three places: the **sign-in page** (top of the card), the **menu at the top left** and the **browser tab icon**. An SVG that contains a script is refused.
+
 ---
 
 ## 13. Troubleshooting and FAQ
@@ -662,8 +671,8 @@ Settings saved on the web page **take priority over** the server's environment v
 | A share link will not open | The link may have expired, been revoked, or the password was typed wrong |
 | I deleted or changed a file by mistake | Deleted: restore it from the trash. Changed: restore the older version from the version history |
 | No icons on the right of a file row | Move the mouse over that row and they appear |
-| I want the English interface | Use the "Language" menu at the bottom left of the sidebar (or on the sign-in page) |
-| I want to sign in with an ID but have none | It is not set yet. After signing in, click the shield icon at the bottom left and set it once; see [9.5](#95-set-a-sign-in-id-optional) |
+| I want the English interface | Use the "Language" menu in the account menu at the bottom left (or at the top right of the sign-in page) |
+| I want to sign in with an ID but have none | It is not set yet. After signing in, click the account block at the bottom left, choose "Account security" and set it once; see [9.5](#95-set-a-sign-in-id-optional) |
 | I need to change my sign-in ID | You can set it only once yourself; ask an administrator to change it in "Admin → Users → Sign-in ID" |
 | I want to clear the whole trash at once | Press "Empty trash" at the top right; to delete just a few, tick them and press "Delete forever"; see [chapter 6](#6-trash) |
 | "Cloud sync" is not in the sidebar | The administrator has not opened it to you (not set up, or open only to certain groups); contact an administrator |

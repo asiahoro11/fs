@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, downloadNode, fetchNodeBlob, type Crumb, type NodeDto, type User } from './api';
-import { formatDate, formatSize } from './format';
+import { fileKind, formatDate, formatRecent, formatSize } from './format';
 import { useT } from './i18n';
 import { hrefFor, navigate } from './router';
 import { collectDropped, fromFolderInput } from './dropped';
@@ -48,7 +48,13 @@ export function NodeTable({
 }) {
   const { t } = useT();
   const [overId, setOverId] = useState<string | null>(null);
-  if (items.length === 0) return <p className="empty">{empty}</p>;
+  if (items.length === 0)
+    return (
+      <div className="empty">
+        <Icon name="folder" size={44} />
+        <p>{empty}</p>
+      </div>
+    );
   const pickable = selection ? items.filter(selection.selectable) : [];
   const allOn = pickable.length > 0 && pickable.every((n) => selection!.selected.has(n.id));
   const someOn = !allOn && pickable.some((n) => selection!.selected.has(n.id));
@@ -128,15 +134,17 @@ export function NodeTable({
             )}
             <th scope="row">
               <button type="button" className="name-btn" onClick={() => onOpen(n)}>
-                <span className={`node-icon ${n.type}`}>
-                  <Icon name={n.type === 'folder' ? 'folder' : 'file'} />
+                <span className={`node-icon ${n.type}${n.type === 'file' ? ` kind-${fileKind(n.name)}` : ''}`}>
+                  <Icon name={n.type === 'folder' ? 'folder' : fileKind(n.name) === 'image' ? 'image' : 'file'} />
                 </span>
                 <span className="node-name">{n.name}</span>
                 {n.type === 'file' && (n.version ?? 1) > 1 && <span className="badge soft">v{n.version}</span>}
                 {n.role === 'viewer' && <span className="badge soft">{t('readOnly')}</span>}
               </button>
             </th>
-            <td className="col-mod">{formatDate(n.updatedAt)}</td>
+            <td className="col-mod" title={formatDate(n.updatedAt)}>
+              {formatRecent(n.updatedAt)}
+            </td>
             <td className="col-size">{n.type === 'file' ? formatSize(n.size) : '—'}</td>
             <td className="row-actions">{actions(n)}</td>
           </tr>

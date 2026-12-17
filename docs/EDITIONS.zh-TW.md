@@ -16,6 +16,4 @@
 
 Pro 版的功能**完全不在**這份原始碼裡。部分文件（使用手冊、安裝手冊、README，中英文都一樣）原本是為完整產品寫的，仍會提到這些功能；`FS_LDAP_*`、`FS_OIDC_*`、`FS_SSO_*`、`FS_GOOGLE_*`、`FS_M365_*`、`FS_SYNC_*`、`FS_WEBDAV_*`、`FS_AGENT_*` 與 `FS_PDF_FONT` 這些設定在此版本沒有作用，`FS_LOCAL_LOGIN=false` 也會被忽略（只能用密碼登入）。
 
-網頁程式裡仍留有少數 Pro 功能的介面文字，以及 LDAP / OpenID 的登入表單；因為伺服器不提供這些登入方式，所以不會顯示出來。
-
-由 `tools/make-community.mjs` 依完整版的修訂 3e8cc5e 產生。
+由 `tools/make-community.mjs` 依完整版的修訂 e21ee2b 產生。

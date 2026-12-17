@@ -20,16 +20,15 @@ function PasswordInput(p: { value: string; onChange: (v: string) => void; autoCo
   );
 }
 
-export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; initialError?: string }) {
+export function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const { t, err } = useT();
   const [providers, setProviders] = useState<AuthProviders | null>(null);
-  const [kind, setKind] = useState<'local' | 'ldap'>('local');
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState(initialError ? err({ code: initialError }) : '');
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // Set after the password step when the account has two-step verification: the code is asked on a second screen.
   const [challenge, setChallenge] = useState<string | null>(null);
@@ -42,19 +41,12 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
   useEffect(() => {
     api
       .authProviders()
-      .then((p) => {
-        setProviders(p);
-        // Directory sign-in is the normal path when it exists; local accounts remain reachable via the link.
-        if (p.providers.some((x) => x.type === 'ldap') || !p.local) setKind(p.providers.some((x) => x.type === 'ldap') ? 'ldap' : 'local');
-      })
+      .then(setProviders)
       .catch(() => setProviders({ local: true, registration: true, providers: [] })); // older server: plain login
   }, []);
 
   if (!providers) return null;
-  const ldap = providers.providers.find((p) => p.type === 'ldap');
-  const oidc = providers.providers.filter((p) => p.type === 'oidc');
-  const showLdap = !!ldap && (kind === 'ldap' || !providers.local);
-  const showLocal = providers.local && !showLdap;
+  const showLocal = providers.local;
   const signUp = showLocal && mode === 'up';
 
   if (forgot) {
@@ -186,7 +178,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
               }
             }
             setNotice('');
-            const r: SignInStep = showLdap ? await api.ldapLogin(email, password) : await api.login(email, password);
+            const r: SignInStep = await api.login(email, password);
             if ('setupRequired' in r) {
               setBind(r.challenge);
               setPassword('');
@@ -210,14 +202,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
         <AuthHero sub={signUp ? undefined : t('signInSub')} />
         <h1 className={signUp ? undefined : 'sr-only'}>{signUp ? t('signUp') : t('signIn')}</h1>
 
-        {oidc.map((p) => (
-          <a key={p.id} className="button primary block sso-btn" href="/api/auth/oidc/login">
-            {t('signInWith', { name: p.label })}
-          </a>
-        ))}
-        {oidc.length > 0 && (showLdap || showLocal) && <p className="sso-or muted">{t('orUse')}</p>}
-
-        {(showLdap || showLocal) && (
+        {showLocal && (
           <>
             {signUp && (
               <label className="field">
@@ -226,16 +211,16 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
               </label>
             )}
             <label className="field">
-              <span>{showLdap ? `${ldap!.label}: ${t('username')}` : signUp ? t('email') : t('loginIdOrEmail')}</span>
+              <span>{signUp ? t('email') : t('loginIdOrEmail')}</span>
               <input
-                type={showLdap || !signUp ? 'text' : 'email'}
+                type={signUp ? 'email' : 'text'}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="username"
                 autoCapitalize="off"
                 spellCheck={false}
                 required
-                autoFocus={oidc.length === 0}
+                autoFocus
               />
             </label>
             {signUp && (
@@ -265,7 +250,7 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
         <p className="form-error" role="alert">
           {error}
         </p>
-        {(showLdap || showLocal) && (
+        {showLocal && (
           <button type="submit" className="primary block" disabled={busy}>
             {signUp ? t('signUp') : t('signIn')}
           </button>
@@ -278,11 +263,6 @@ export function Login({ onLogin, initialError }: { onLogin: (u: User) => void; i
         {showLocal && providers.registration && (
           <button type="button" className="link" onClick={() => (setMode(mode === 'in' ? 'up' : 'in'), setError(''))}>
             {mode === 'in' ? t('noAccount') : t('haveAccount')}
-          </button>
-        )}
-        {ldap && providers.local && (
-          <button type="button" className="link" onClick={() => (setKind(showLdap ? 'local' : 'ldap'), setMode('in'), setError(''))}>
-            {showLdap ? t('useLocalAccount') : t('useDirectoryAccount', { name: ldap.label })}
           </button>
         )}
       </form>

@@ -439,8 +439,16 @@ table.files {
   color: var(--muted);
   white-space: nowrap;
 }
+.col-mod {
+  width: 9.5rem;
+}
 .col-size {
   width: 6rem;
+  text-align: end !important;
+  font-variant-numeric: tabular-nums;
+}
+.files thead th {
+  text-transform: none;
 }
 .name-btn {
   border: 0;
@@ -465,9 +473,22 @@ table.files {
 .node-icon.folder {
   color: var(--accent);
 }
+.node-icon.kind-doc {
+  color: #2b6cd6;
+}
+.node-icon.kind-sheet {
+  color: #1b7f4b;
+}
+.node-icon.kind-slide {
+  color: #d9622b;
+}
+.node-icon.kind-image {
+  color: #8b5cf6;
+}
 .row-actions {
   white-space: nowrap;
   text-align: end !important;
+  width: 1%;
 }
 @media (hover: hover) {
   .row-actions .icon-btn {
@@ -479,9 +500,18 @@ table.files {
   }
 }
 .empty {
+  display: grid;
+  justify-items: center;
+  gap: 0.6rem;
   text-align: center;
   color: var(--muted);
   padding: 4rem 1rem;
+}
+.empty > svg {
+  opacity: 0.5;
+}
+.empty p {
+  margin: 0;
 }
 .drop-overlay {
   position: absolute;

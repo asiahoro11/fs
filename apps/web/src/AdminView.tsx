@@ -13,7 +13,7 @@ type Tab = 'users' | 'groups' | 'audit' | 'overview' | 'host' | 'branding' | 'ad
 /** Back office for administrators: users, storage quotas, roles, account status, audit trail, maintenance. */
 export function AdminView({ me }: { me: User }) {
   const { t } = useT();
-  const [tab, setTab] = useState<Tab>(location.pathname.startsWith('/agent/admin') ? 'advanced' : 'users');
+  const [tab, setTab] = useState<Tab>('users');
   useEffect(() => {
     document.title = `${t('admin')} · ${t('appName')}`;
   }, [t]);
@@ -794,18 +794,6 @@ const ACTION_KEYS = {
   'mail.settings_reset': 'auditMailReset',
   'maintenance.gc': 'auditGc',
   'maintenance.prune_versions': 'auditPrune',
-  'license.set': 'auditLicenseSet',
-  'license.remove': 'auditLicenseRemove',
-  'sso.oidc_settings_update': 'auditOidcUpdate',
-  'sso.oidc_settings_reset': 'auditOidcReset',
-  'sso.ldap_settings_update': 'auditLdapUpdate',
-  'sso.ldap_settings_reset': 'auditLdapReset',
-  'sync.google_settings_update': 'auditGoogleSyncUpdate',
-  'sync.google_settings_reset': 'auditGoogleSyncReset',
-  'sync.m365_settings_update': 'auditM365SyncUpdate',
-  'sync.m365_settings_reset': 'auditM365SyncReset',
-  'sync.access_update': 'auditSyncAccess',
-  'sync.rules_update': 'auditSyncRules',
 } as const;
 
 function describeDetail(e: AuditEntry): string {
