@@ -5,16 +5,14 @@ import { useT } from './i18n';
 import { fromBytes, toBytes, type QuotaUnit } from './quotaUnits';
 import { HostTab } from './HostTab';
 import { AdvancedTab } from './AdvancedTab';
-import { AppearanceTab } from './AppearanceTab';
-import { UpdateTab } from './UpdateTab';
 import { ConfirmDialog, Icon, Modal, useToast } from './ui';
 
-type Tab = 'users' | 'groups' | 'audit' | 'overview' | 'host' | 'branding' | 'update' | 'advanced';
+type Tab = 'overview' | 'users' | 'groups' | 'audit' | 'advanced';
 
 /** Back office for administrators: users, storage quotas, roles, account status, audit trail, maintenance. */
 export function AdminView({ me }: { me: User }) {
   const { t } = useT();
-  const [tab, setTab] = useState<Tab>('users');
+  const [tab, setTab] = useState<Tab>('overview');
   useEffect(() => {
     document.title = `${t('admin')} · ${t('appName')}`;
   }, [t]);
@@ -24,19 +22,21 @@ export function AdminView({ me }: { me: User }) {
         <h1>{t('admin')}</h1>
       </div>
       <div role="tablist" className="tabs admin-tabs">
-        {(['host', 'users', 'groups', 'audit', 'overview', 'branding', 'update', 'advanced'] as const).map((k) => (
+        {(['overview', 'users', 'groups', 'audit', 'advanced'] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'active' : undefined} onClick={() => setTab(k)}>
-            {t(k === 'users' ? 'adminUsers' : k === 'groups' ? 'adminGroups' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : k === 'advanced' ? 'adminAdvanced' : k === 'branding' ? 'adminBranding' : k === 'update' ? 'adminUpdate' : 'adminHost')}
+            {t(k === 'users' ? 'adminUsers' : k === 'groups' ? 'adminGroups' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : 'adminAdvanced')}
           </button>
         ))}
       </div>
       {tab === 'users' && <UsersTab me={me} />}
       {tab === 'groups' && <GroupsTab />}
       {tab === 'audit' && <AuditTab />}
-      {tab === 'overview' && <OverviewTab />}
-      {tab === 'host' && <HostTab />}
-      {tab === 'branding' && <AppearanceTab />}
-      {tab === 'update' && <UpdateTab />}
+      {tab === 'overview' && (
+        <>
+          <HostTab />
+          <OverviewTab />
+        </>
+      )}
       {tab === 'advanced' && <AdvancedTab />}
     </div>
   );

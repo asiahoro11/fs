@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { ADVANCED_GROUPS, type AdvancedGroup, type AdvancedSection } from './advancedSections';
 import { useT, type Key } from './i18n';
 
-const GROUP_LABEL: Record<AdvancedGroup, Key> = { server: 'advGroupServer', sync: 'advGroupSync', ai: 'advGroupAi', mine: 'advGroupMine' };
+const GROUP_LABEL: Record<AdvancedGroup, Key> = { general: 'advGroupGeneral', server: 'advGroupServer', sync: 'advGroupSync', ai: 'advGroupAi', mine: 'advGroupMine' };
 
 /**
- * The admin "Advanced" page's layout: a menu of sections grouped by subject (server, cloud sync, AI assistant, the
+ * The admin "Advanced" page's layout: a menu of sections grouped by subject (general, server, cloud sync, AI assistant, the
  * administrator's own) beside the chosen section. On a narrow screen the menu sits above it.
  */
 export function AdvancedNav({ sections, initial }: { sections: readonly AdvancedSection[]; initial?: string }) {

@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](UPDATE.md)
 
-The **Updates** tab in the admin area checks whether a new version exists and installs it with one click. This page explains how it works, what it needs, how to change the update source, and how to go back when an update goes wrong.
+**Admin → Advanced → Server → Updates** checks whether a new version exists and installs it with one click. This page explains how it works, what it needs, how to change the update source, and how to go back when an update goes wrong.
 
 ## 1. How it works
 
@@ -25,7 +25,7 @@ If any step fails, it stops **before** the new version is put in place and the s
 
 ## 3. Update source and trusted keys
 
-Default source: `https://github.com/asiahoro11/fs/releases/latest/download/latest.json`. An administrator can change it at the bottom of the Updates tab to their own address (`http://` or `https://`); leaving it empty returns to the default.
+Default source: `https://github.com/asiahoro11/fs/releases/latest/download/latest.json`. An administrator can change it at the bottom of that page to their own address (`http://` or `https://`); leaving it empty returns to the default.
 
 - **Built-in key**: the publisher's public key is in the program (`packages/core/src/update-defaults.ts`). Nothing to configure with the default source.
 - **Additional trusted keys**: when you run your own update server and sign with your own key, paste its public key (44 characters of base64, one per line) into "Additional trusted publisher keys". The built-in key keeps working.

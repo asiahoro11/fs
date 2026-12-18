@@ -152,7 +152,7 @@ The menu on the left is in four groups (features the licence does not cover are 
 
 | Group → item | What it sets | Details |
 |---|---|---|
-| Server → Mail (SMTP) | Approval notices and password-reset mail | Section 7.1 of this guide |
+| General → Mail (SMTP) | Approval notices and password-reset mail | Section 7.1 of this guide |
 | Mine → My cloud sync, My AI assistant | The administrator's own connections and grants (ordinary users reach them from the sidebar) | As above |
 
 WebDAV mounting has no settings page: it is on whenever the licence covers `sync`; the server only needs the reverse proxy and `FS_PUBLIC_URL` from section 5.1.
@@ -209,7 +209,7 @@ Also set the address used for links in the mail in `~/fs.env`: `FS_PUBLIC_URL=ht
 
 - Only the server program reads this file at start-up; it **never** enters systemd's environment, the logs, the web page or the API.
 - Permissions are checked: if the group or others can read the file (not 600), or its owner is not the user running the service, it is **refused and mail is turned off**, with `mail is OFF: …` in the log (the site keeps working). Fix: `chmod 600 ~/.fs-smtp`, then restart.
-- It can also be set on the web page under **Admin → Advanced → Server → Mail (SMTP)**: it **takes effect when saved, without a restart**, and wins over `~/.fs-smtp` and the environment (the password is stored encrypted in the database and never shown again). That tab's form always starts from the defaults and never shows what is set; "Remove saved settings" falls back to `~/.fs-smtp` / the environment. Editing `~/.fs-smtp` by hand still works (after a restart).
+- It can also be set on the web page under **Admin → Advanced → General → Mail (SMTP)**: it **takes effect when saved, without a restart**, and wins over `~/.fs-smtp` and the environment (the password is stored encrypted in the database and never shown again). That tab's form always starts from the defaults and never shows what is set; "Remove saved settings" falls back to `~/.fs-smtp` / the environment. Editing `~/.fs-smtp` by hand still works (after a restart).
 - The file location can be changed with `FS_SMTP_FILE=/path`. Only without the file are the `FS_SMTP_*` environment variables read (the old way, still supported).
 - The backup script does **not** back this file up (so the password is not copied into backups and to the remote); create a new app password after a restore.
 - `FS_SMTP_USER` is the mailbox that signs in to SMTP; `FS_MAIL_FROM` is the sender recipients see. They may differ, but the sender address must be an **alias** of that mailbox at Zoho or the mail is refused.
@@ -233,7 +233,7 @@ Also set the address used for links in the mail in `~/fs.env`: `FS_PUBLIC_URL=ht
 - Check backups: `bash ~/fs-app/deploy/backup.sh --check`; run one now: `systemctl --user start fs-backup`.
 - **Not in the backup**: `~/.fs-smtp` (the mail password) and `FS_DATA_DIR/fonts/` (the Chinese PDF font, which section 4.1 can download again). Keep these yourself, or set them up again after a restore. Other settings saved on the web page (SSO sign-in, cloud sync, mail…) are in the database and are backed up with it.
 - How to restore: the Restore section of [deploy/README.md](../deploy/README.md). **Actually restore once on a spare machine.**
-- Updating: the "Updates" tab in the admin area updates with one click, see [UPDATE.en.md](UPDATE.en.md).
+- Updating: **Admin → Advanced → Server → Updates** updates with one click, see [UPDATE.en.md](UPDATE.en.md).
 - Moving to a new host: see [MIGRATION.en.md](MIGRATION.en.md).
 
 ## 9. Upgrade and roll back

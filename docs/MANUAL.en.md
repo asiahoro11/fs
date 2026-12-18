@@ -542,11 +542,11 @@ A PDF that contains Chinese text needs a Chinese font on the server (the adminis
 
 ## 12. For administrators: the Admin area
 
-Only administrators see "Admin" in the sidebar. It has eight tabs: **Host status, Users, Groups, Audit log, Overview, Appearance, Updates, Advanced**.
+Only administrators see "Admin" in the sidebar. It has five tabs: **Overview** (host status and totals on one page), **Users, Groups, Audit log, Advanced**. Appearance, updates, mail, sign-in and licence settings are all under "Advanced".
 
 > To protect the system, the server enforces some safeguards: you cannot disable or demote **yourself**; the **last** active administrator cannot be removed; a disabled account is signed out at once and cannot sign in by any means (password, LDAP, SSO), but its files and shares stay exactly as they were.
 
-### 12.1 Host status
+### 12.1 Overview (top): host status
 
 See at a glance whether the server is healthy:
 
@@ -608,7 +608,7 @@ Groups themselves are created by users on the "Groups" page; administrators only
 
 Every admin action (creating a user, disabling, resetting a password, changing a limit, approving a request, cleaning up data…) is recorded with: **time, who did it, the action, the target, and details**. Check here when you want to know who changed what.
 
-### 12.5 Overview
+### 12.5 Overview (bottom): totals and maintenance
 
 ![Overview and maintenance](manual-images/27-admin-overview.png)
 
@@ -643,7 +643,7 @@ Settings saved on the web page **take priority over** the server's environment v
 
 ### 12.7 Appearance: logo, system name and sign-in footer
 
-The "Appearance" tab lets you use your own branding. **Changes apply at once, no restart needed**:
+Under **Advanced → General → Appearance** you can use your own branding. **Changes apply at once, no restart needed**:
 
 - **Logo**: two slots, "Light mode" and "Dark mode (optional)". Press "Upload logo" and pick a file. SVG, PNG, JPEG and WebP work, up to 512 KB; an SVG, or a square PNG of at least 256 px, is best. Without a dark version the light one is used in dark mode too (upload a dark version if your logo disappears on a dark background). "Remove" returns to the built-in blue folder icon.
 - **System name**: shown on the sign-in page and at the top left, up to 40 characters; empty uses the built-in name. When a logo is uploaded and no name is typed, only the logo is shown (good for a logo that already contains the name).
@@ -653,7 +653,7 @@ The logo appears in three places: the **sign-in page** (top of the card), the **
 
 ### 12.8 Updates
 
-The "Updates" tab shows the installed version; only when you press **Check for updates** does it contact the update server (it never connects by itself). A new version is listed with its notes and the result of the signature check. When the signature is valid and this installation meets the requirements, **Update now** is offered: the server makes a backup, installs the update and restarts, and the page reloads by itself after about a minute. If something is wrong afterwards, press **Go back to the previous version**.
+Under **Advanced → Server → Updates**: it shows the installed version; only when you press **Check for updates** does it contact the update server (it never connects by itself). A new version is listed with its notes and the result of the signature check. When the signature is valid and this installation meets the requirements, **Update now** is offered: the server makes a backup, installs the update and restarts, and the page reloads by itself after about a minute. If something is wrong afterwards, press **Go back to the previous version**.
 
 The update server address can be changed to your own, and extra trusted signing keys can be added; an update without a valid signature is never installed. The requirements, going back, and publishing your own updates are in [UPDATE.en.md](UPDATE.en.md).
 
