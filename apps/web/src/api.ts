@@ -61,6 +61,40 @@ export interface Branding {
   /** Changes with every edit; added to the image address so browsers refetch. */
   rev: number;
 }
+export interface OfficeAdminStatus {
+  engine: 'onlyoffice' | 'officeeditor';
+  source: 'ui' | 'env';
+  hasSaved: boolean;
+  onlyoffice: {
+    configured: boolean;
+    url: string;
+    internalUrl: string;
+    fsUrl: string;
+    hasCustomSecret: boolean;
+  };
+  officeeditor: {
+    configured: boolean;
+    mode: 'proxy' | 'external';
+    url: string;
+    effectiveUrl: string;
+    internalUrl: string;
+    fsUrl: string;
+    hasCustomSecret: boolean;
+    proxyPath: string;
+  };
+}
+export interface OfficeAdminInput {
+  engine: 'onlyoffice' | 'officeeditor';
+  onlyofficeUrl?: string;
+  onlyofficeInternalUrl?: string;
+  onlyofficeFsUrl?: string;
+  onlyofficeJwtSecret?: string;
+  officeeditorMode?: 'proxy' | 'external';
+  officeeditorUrl?: string;
+  officeeditorInternalUrl?: string;
+  officeeditorFsUrl?: string;
+  officeeditorJwtSecret?: string;
+}
 export interface UpdateStatus {
   current: { version: string; revision: string | null };
   source: { url: string; isDefault: boolean; defaultUrl: string; extraKeys: string[] };
@@ -298,14 +332,14 @@ export const api = {
   authProviders: () => request<AuthProviders>('GET', '/api/auth/providers', undefined, { auth: false }),
   me: () => request<{ user: User; storage: Storage; features: Features }>('GET', '/api/me'),
   publicOfficeConfig: (token: string, id: string, pw: string | undefined, lang: string) =>
-    request<{ documentServerUrl: string; canEdit: boolean; config: Record<string, unknown> }>(
+    request<{ engine?: 'onlyoffice' | 'officeeditor'; documentServerUrl: string; canEdit: boolean; config: Record<string, unknown> }>(
       'GET',
       `/api/s/${enc(token)}/nodes/${id}/office-config?lang=${encodeURIComponent(lang)}`,
       undefined,
       { auth: false, headers: pw ? { 'x-share-password': pw } : {} },
     ),
   officeConfig: (id: string, mode: 'edit' | 'view', lang: string) =>
-    request<{ documentServerUrl: string; canEdit: boolean; config: Record<string, unknown> }>(
+    request<{ engine?: 'onlyoffice' | 'officeeditor'; documentServerUrl: string; canEdit: boolean; config: Record<string, unknown> }>(
       'GET',
       `/api/nodes/${id}/office-config?mode=${mode}&lang=${encodeURIComponent(lang)}`,
     ),
@@ -401,6 +435,11 @@ export const api = {
   adminRollbackUpdate: () => request<{ to: string }>('POST', '/api/admin/update/rollback', {}),
   adminResetMail: () => request<MailAdminStatus>('DELETE', '/api/admin/mail'),
   adminTestMail: (to?: string) => request<void>('POST', '/api/admin/mail/test', to ? { to } : {}),
+  adminOffice: () => request<OfficeAdminStatus>('GET', '/api/admin/office'),
+  adminSaveOffice: (o: OfficeAdminInput) => request<OfficeAdminStatus>('PUT', '/api/admin/office', o),
+  adminResetOffice: () => request<OfficeAdminStatus>('DELETE', '/api/admin/office'),
+  adminTestOffice: (engine: 'onlyoffice' | 'officeeditor') =>
+    request<{ ok: true; engine: 'onlyoffice' | 'officeeditor'; detail: string }>('POST', '/api/admin/office/test', { engine }),
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
   adminCreateUser: (u: { email: string; username?: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null; requireSetup?: boolean }) =>
@@ -452,6 +491,71 @@ export function startDownload(url: string): void {
   document.body.append(a);
   a.click();
   a.remove();
+}
+
+/**
+ * Zip one or more files/folders in the browser and download as a .zip archive.
+ * Folders are walked recursively and keep their structure.
+ */
+export async function downloadZip(nodes: NodeDto[], onProgress?: (done: number) => void): Promise<void> {
+  const only = nodes.length === 1 ? nodes[0] : undefined;
+  const { zip } = await import('fflate');
+  const files: Record<string, Uint8Array> = {};
+  const used = new Set<string>();
+  const unique = (path: string) => {
+    let p = path;
+    for (let i = 2; used.has(p); i++) {
+      const dot = path.lastIndexOf('.');
+      const slash = path.lastIndexOf('/');
+      p = dot > slash + 1 ? `${path.slice(0, dot)} (${i})${path.slice(dot)}` : `${path} (${i})`;
+    }
+    used.add(p);
+    return p;
+  };
+  let done = 0;
+  const walk = async (n: NodeDto, prefix: string): Promise<void> => {
+    if (n.type === 'folder') {
+      const { children } = await api.children(n.id);
+      const dir = `${prefix}${n.name}/`;
+      if (!children.length) files[unique(dir)] = new Uint8Array();
+      for (const c of children) await walk(c, dir);
+    } else {
+      files[unique(prefix + n.name)] = new Uint8Array(await (await fetchNodeBlob(n.id)).arrayBuffer());
+      onProgress?.(++done);
+    }
+  };
+  for (const n of nodes) await walk(n, '');
+  const data = await new Promise<Uint8Array>((res, rej) => zip(files, { level: 6 }, (e, d) => (e ? rej(e) : res(d))));
+  const href = URL.createObjectURL(new Blob([data as BlobPart], { type: 'application/zip' }));
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = `${only?.name ?? 'download'}.zip`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 30_000);
+}
+
+/**
+ * Download multiple files individually (without zipping).
+ * A short delay between triggers prevents browsers from blocking multiple downloads.
+ */
+export async function downloadBatch(nodes: NodeDto[]): Promise<void> {
+  const files = nodes.filter((n) => n.type === 'file');
+  for (const [i, file] of files.entries()) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 250));
+    await downloadNode(file.id);
+  }
+}
+
+/**
+ * Download several items. A single file downloads directly; anything else
+ * (multiple files, or any folder) is zipped in the browser.
+ */
+export async function downloadMany(nodes: NodeDto[], onProgress?: (done: number) => void): Promise<void> {
+  const only = nodes.length === 1 ? nodes[0] : undefined;
+  if (only?.type === 'file') return downloadNode(only.id);
+  return downloadZip(nodes, onProgress);
 }
 
 export async function downloadNode(id: string, version?: number): Promise<void> {

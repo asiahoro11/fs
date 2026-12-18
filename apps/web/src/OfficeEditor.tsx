@@ -13,23 +13,34 @@ declare global {
   }
 }
 
-/** Load Document Server's api.js once per server URL. */
-const scripts = new Map<string, Promise<void>>();
-function loadApi(base: string): Promise<void> {
-  let p = scripts.get(base);
-  if (!p) {
-    p = new Promise<void>((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = `${base}/web-apps/apps/api/documents/api.js`;
-      s.async = true;
-      s.onload = () => (window.DocsAPI ? resolve() : reject(new Error('DocsAPI missing')));
-      s.onerror = () => reject(new Error('script failed to load'));
-      document.head.append(s);
-    });
-    p.catch(() => scripts.delete(base)); // let a later attempt retry
-    scripts.set(base, p);
-  }
-  return p;
+/** Load the active Office engine's api.js. Re-loads when switching between OnlyOffice and OfficeEditor so window.DocsAPI updates. */
+let loadedBase: string | null = null;
+let pendingLoad: { base: string; promise: Promise<void> } | null = null;
+let activeScriptEl: HTMLScriptElement | null = null;
+function loadApi(base: string, cacheBust?: string): Promise<void> {
+  if (loadedBase === base && window.DocsAPI) return Promise.resolve();
+  if (pendingLoad?.base === base) return pendingLoad.promise;
+  const promise = new Promise<void>((resolve, reject) => {
+    activeScriptEl?.remove();
+    const s = document.createElement('script');
+    s.src = `${base}/web-apps/apps/api/documents/api.js${cacheBust ? `?v=${encodeURIComponent(cacheBust)}` : ''}`;
+    s.async = true;
+    s.onload = () => {
+      if (window.DocsAPI) {
+        loadedBase = base;
+        resolve();
+      } else {
+        reject(new Error('DocsAPI missing'));
+      }
+    };
+    s.onerror = () => reject(new Error('script failed to load'));
+    activeScriptEl = s;
+    document.head.append(s);
+  }).finally(() => {
+    if (pendingLoad?.base === base) pendingLoad = null;
+  });
+  pendingLoad = { base, promise };
+  return promise;
 }
 
 /** Word / Excel / PowerPoint editing through OnlyOffice Docs. The server signs the configuration. */
@@ -61,14 +72,19 @@ export function OfficeEditor({
         if (cancelled) return;
         setCanEdit(r.canEdit);
         try {
-          await loadApi(r.documentServerUrl);
+          await loadApi(r.documentServerUrl, r.engine === 'officeeditor' ? '2' : undefined);
         } catch {
           return setProblem(t('officeUnreachable'));
         }
         if (cancelled) return;
         editor.current = new window.DocsAPI!.DocEditor('office-host', {
           ...r.config,
-          events: { onError: (e: { data?: { errorDescription?: string } }) => setProblem(`${t('officeError')}${e?.data?.errorDescription ? `: ${e.data.errorDescription}` : ''}`) },
+          events: {
+            onError: (e: { data?: string | { errorDescription?: string } }) => {
+              const detail = typeof e?.data === 'string' ? e.data : e?.data?.errorDescription;
+              setProblem(`${t('officeError')}${detail ? `: ${detail}` : ''}`);
+            },
+          },
         });
       } catch (e) {
         if (!cancelled) setProblem(err(e));

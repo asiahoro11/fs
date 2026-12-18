@@ -7,14 +7,36 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Context, Hono } from 'hono';
 import { AppError, atLeast, auth, clientIp, effectiveRole, files, sharing, type Ctx, type Env, type Plugin, type User } from '@fs/core';
-import { officeConfigFromEnv, type OfficeConfig } from './config';
+import { officeConfigFromEnv, type OfficeConfig, type OfficeEngine } from './config';
 import { OFFICE_EDIT_EXTENSIONS, OFFICE_VIEW_EXTENSIONS, extensionOf, officeFormat } from './formats';
 import { signJwt, verifyJwt } from './jwt';
+import { attachOfficeProxyUpgrade, proxyOfficeHttp } from './proxy';
 import { HOLDABLE_STATUSES, getFor, holdFile, listFor, recoveryFile, removeEntry, sweep } from './recovery';
+import {
+  OFFICEEDITOR_PROXY_PATH,
+  getOfficeAdminStatus,
+  resetOfficeSettings,
+  resolveOfficeConfig,
+  saveOfficeSettings,
+  testOfficeConnection,
+  type OfficeAdminInput,
+} from './settings';
 
-export { officeConfigFromEnv, type OfficeConfig } from './config';
+export { officeConfigFromEnv, type OfficeConfig, type OfficeEngine } from './config';
 export { signJwt, verifyJwt } from './jwt';
 export { officeFormat } from './formats';
+export { attachOfficeProxyUpgrade } from './proxy';
+export {
+  OFFICEEDITOR_PROXY_PATH,
+  getOfficeAdminStatus,
+  resetOfficeSettings,
+  resolveOfficeConfig,
+  saveOfficeSettings,
+  testOfficeConnection,
+  type OfficeAdminDto,
+  type OfficeAdminInput,
+  type OfficeEditorMode,
+} from './settings';
 
 const FILE_TOKEN_TTL_S = 10 * 60;
 /** A callback URL is fixed for the whole editing session, which can last hours. */
@@ -36,7 +58,7 @@ const refuse = (c: Context, status: 400 | 403 = 403) => c.json({ error: 1 }, sta
  *  - our own short-lived signed token in the URL (scoped to one file, one user, one purpose), and
  *  - Document Server's JWT (signed with the shared secret) on the request itself.
  */
-export function officePlugin(cfg: OfficeConfig): Plugin {
+export function officePlugin(cfg: OfficeConfig, env: Record<string, string | undefined> = process.env): Plugin {
   // Our access tokens use a key derived from the shared secret, so a JWT issued for the editor config or
   // by Document Server can never be replayed as one of ours (and vice versa).
   const tokenSecret = createHmac('sha256', cfg.jwtSecret).update('fs-onlyoffice-access-token-v1').digest('hex');
@@ -46,12 +68,23 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
     const claims = verifyJwt(c.req.query('t') ?? '', tokenSecret);
     return claims && claims.k === kind && typeof claims.n === 'string' && typeof claims.u === 'string' ? claims : null;
   };
+  const originHint = (c: Context): string | undefined => {
+    const host = c.req.header('x-forwarded-host') || c.req.header('host');
+    if (!host) return undefined;
+    const proto = (c.req.header('x-forwarded-proto') || new URL(c.req.url).protocol.replace(':', '')).split(',')[0]!.trim();
+    return `${proto}://${host.split(',')[0]!.trim()}`;
+  };
 
   /** Document Server's JWT: in the configured header, or in the body's `token` field. Returns the signed data. */
-  const readDocumentServerData = (c: Context, body: Record<string, unknown>): Record<string, unknown> | null => {
+  const readDocumentServerData = (c: Context, body: Record<string, unknown>, secrets: string[]): Record<string, unknown> | null => {
     const header = c.req.header(cfg.jwtHeader);
     const raw = header ? header.replace(/^Bearer\s+/i, '') : typeof body.token === 'string' ? body.token : '';
-    const claims = raw ? verifyJwt(raw, cfg.jwtSecret) : null;
+    if (!raw) return null;
+    let claims: Record<string, unknown> | null = null;
+    for (const secret of new Set(secrets.filter(Boolean))) {
+      claims = verifyJwt(raw, secret);
+      if (claims) break;
+    }
     if (!claims) return null;
     // Header mode wraps the body as {payload: …}; body mode signs the body itself. Trust ONLY signed fields.
     const data = claims.payload && typeof claims.payload === 'object' ? (claims.payload as Record<string, unknown>) : claims;
@@ -61,6 +94,24 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
   return {
     name: 'onlyoffice',
     setup(ctx: Ctx, app: Hono<Env>) {
+      // Admin Office engine switch (OnlyOffice vs OfficeEditor) and URL settings.
+      app.get('/api/admin/office', async (c) =>
+        c.json(await getOfficeAdminStatus(ctx, c.get('user'), cfg, env, originHint(c))),
+      );
+      app.put('/api/admin/office', async (c) => {
+        const input = (await c.req.json().catch(() => null)) as OfficeAdminInput | null;
+        if (!input || typeof input !== 'object') throw new AppError(400, 'invalid_json', 'Body must be valid JSON');
+        return c.json(await saveOfficeSettings(ctx, c.get('user'), input, cfg, env, originHint(c)));
+      });
+      app.delete('/api/admin/office', async (c) =>
+        c.json(await resetOfficeSettings(ctx, c.get('user'), cfg, env, originHint(c))),
+      );
+      app.post('/api/admin/office/test', async (c) => {
+        const body = (await c.req.json().catch(() => ({}))) as { engine?: OfficeEngine };
+        const resolved = await resolveOfficeConfig(ctx, cfg, env, originHint(c));
+        const engine: OfficeEngine = body.engine === 'officeeditor' || body.engine === 'onlyoffice' ? body.engine : resolved.engine;
+        return c.json(await testOfficeConnection(ctx, c.get('user'), engine, cfg, env, originHint(c)));
+      });
       // Held edits that could not be saved yet (see recovery.ts). Visible to the editor, the drive owner and admins.
       app.get('/api/office/recovery', async (c) => c.json({ entries: await listFor(ctx, c.get('user')) }));
       app.get('/api/office/recovery/:id/file', async (c) => {
@@ -101,6 +152,12 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
         const fmt = officeFormat(node.name);
         if (!fmt) throw new AppError(400, 'unsupported_type', 'This file type cannot be opened in the office editor');
         if (version.size > cfg.maxBytes) throw new AppError(413, 'too_large', 'File too large for the office editor');
+
+        const resolved = await resolveOfficeConfig(ctx, cfg, env, originHint(c));
+        const engine = resolved.engine;
+        const target = engine === 'officeeditor' ? resolved.officeeditor : resolved.onlyoffice;
+        if (!target.url) throw new AppError(503, 'office_not_configured', 'Office editor URL is not configured');
+
         const canEdit = fmt.edit && c.req.query('mode') !== 'view' && atLeast(await effectiveRole(ctx, user.id, node.id), 'editor');
         const lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(c.req.query('lang') ?? '') ? c.req.query('lang')! : 'en';
 
@@ -112,14 +169,14 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
             fileType: fmt.ext,
             key: canEdit ? `${node.id}.${version.version_no}` : `${node.id}.${version.version_no}-ro`,
             title: node.name,
-            url: `${cfg.fsUrl}/api/onlyoffice/file?t=${mint({ k: 'file', n: node.id, v: version.version_no, u: user.id }, FILE_TOKEN_TTL_S)}`,
+            url: `${target.fsUrl}/api/onlyoffice/file?t=${mint({ k: 'file', n: node.id, v: version.version_no, u: user.id, e: engine }, FILE_TOKEN_TTL_S)}`,
             permissions: { edit: canEdit, comment: canEdit, review: canEdit, download: true, print: true, copy: true },
           },
           documentType: fmt.kind,
           editorConfig: {
             mode: canEdit ? 'edit' : 'view',
             lang,
-            ...(canEdit ? { callbackUrl: `${cfg.fsUrl}/api/onlyoffice/callback?t=${mint({ k: 'cb', n: node.id, u: user.id }, CALLBACK_TOKEN_TTL_S)}` } : {}),
+            ...(canEdit ? { callbackUrl: `${target.fsUrl}/api/onlyoffice/callback?t=${mint({ k: 'cb', n: node.id, u: user.id, e: engine }, CALLBACK_TOKEN_TTL_S)}` } : {}),
             user: { id: user.id, name: user.name },
             // Saving only when the session ends keeps history to one version per editing session.
             customization: { forcesave: false },
@@ -127,13 +184,21 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
           width: '100%',
           height: '100%',
         };
-        config.token = signJwt(config, cfg.jwtSecret);
-        return c.json({ documentServerUrl: cfg.url, canEdit, config });
+        config.token = signJwt(config, target.jwtSecret);
+        return c.json({ engine, documentServerUrl: target.url, canEdit, config });
       });
     },
 
     setupPublic(ctx: Ctx, app: Hono<Env>) {
       ctx.features.office = { edit: OFFICE_EDIT_EXTENSIONS, view: OFFICE_VIEW_EXTENSIONS };
+
+      // Same-origin HTTP proxy for built-in OfficeEditor (/ _officeeditor/*), authenticated inside OfficeEditor by signed JWT.
+      const forwardOfficeEditor = async (c: Context) => {
+        const resolved = await resolveOfficeConfig(ctx, cfg, env, originHint(c));
+        return proxyOfficeHttp(c, resolved.officeeditor.internalUrl, OFFICEEDITOR_PROXY_PATH);
+      };
+      app.all(OFFICEEDITOR_PROXY_PATH, forwardOfficeEditor);
+      app.all(`${OFFICEEDITOR_PROXY_PATH}/*`, forwardOfficeEditor);
 
       // GET /api/s/:token/nodes/:id/office-config — view-only configuration for someone holding a public link
       // (no account). Password-protected links need X-Share-Password, exactly like the other public endpoints.
@@ -147,18 +212,24 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
           if (e instanceof AppError && e.code === 'wrong_password') ctx.limits.shareFailIp.record(ip);
           throw e;
         }
-        const target = await sharing.resolveSharedDescendant(ctx, opened.node, c.req.param('id')); // must lie inside the shared item
-        const { node, version } = await sharing.shareFileById(ctx, opened.shareId, target.id, await files.currentVersionNo(ctx, target));
+        const targetNode = await sharing.resolveSharedDescendant(ctx, opened.node, c.req.param('id')); // must lie inside the shared item
+        const { node, version } = await sharing.shareFileById(ctx, opened.shareId, targetNode.id, await files.currentVersionNo(ctx, targetNode));
         const fmt = officeFormat(node.name);
         if (!fmt) throw new AppError(400, 'unsupported_type', 'This file type cannot be opened in the office viewer');
         if (version.size > cfg.maxBytes) throw new AppError(413, 'too_large', 'File too large for the office viewer');
+
+        const resolved = await resolveOfficeConfig(ctx, cfg, env, originHint(c));
+        const engine = resolved.engine;
+        const target = engine === 'officeeditor' ? resolved.officeeditor : resolved.onlyoffice;
+        if (!target.url) throw new AppError(503, 'office_not_configured', 'Office editor URL is not configured');
+
         const lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(c.req.query('lang') ?? '') ? c.req.query('lang')! : 'en';
         const config: Record<string, unknown> = {
           document: {
             fileType: fmt.ext,
             key: `${node.id}.${version.version_no}-ro`,
             title: node.name,
-            url: `${cfg.fsUrl}/api/onlyoffice/file?t=${mint({ k: 'sfile', s: opened.shareId, n: node.id, v: version.version_no, u: 'public' }, FILE_TOKEN_TTL_S)}`,
+            url: `${target.fsUrl}/api/onlyoffice/file?t=${mint({ k: 'sfile', s: opened.shareId, n: node.id, v: version.version_no, u: 'public', e: engine }, FILE_TOKEN_TTL_S)}`,
             permissions: { edit: false, comment: false, review: false, download: true, print: true, copy: true },
           },
           documentType: fmt.kind,
@@ -166,8 +237,8 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
           width: '100%',
           height: '100%',
         };
-        config.token = signJwt(config, cfg.jwtSecret);
-        return c.json({ documentServerUrl: cfg.url, canEdit: false, config });
+        config.token = signJwt(config, target.jwtSecret);
+        return c.json({ engine, documentServerUrl: target.url, canEdit: false, config });
       });
 
       // GET /api/onlyoffice/file?t= — Document Server downloads the exact version the session was opened on.
@@ -216,7 +287,10 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
         ctx.limits.authFailIp.assert(ip);
         const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
         const claims = readToken(c, 'cb');
-        const data = body && typeof body === 'object' ? readDocumentServerData(c, body) : null;
+        const resolved = await resolveOfficeConfig(ctx, cfg, env, originHint(c));
+        const engine: OfficeEngine = claims?.e === 'officeeditor' ? 'officeeditor' : 'onlyoffice';
+        const target = engine === 'officeeditor' ? resolved.officeeditor : resolved.onlyoffice;
+        const data = body && typeof body === 'object' ? readDocumentServerData(c, body, [target.jwtSecret, cfg.jwtSecret]) : null;
         if (!claims || !data) {
           ctx.limits.authFailIp.record(ip);
           return refuse(c, 403);
@@ -233,7 +307,7 @@ export function officePlugin(cfg: OfficeConfig): Plugin {
           return ok(c);
         }
         try {
-          await saveEdited(ctx, cfg, { nodeId: keyNode, baseVersion: keyVersion, tokenUserId: String(claims.u), data });
+          await saveEdited(ctx, cfg, { nodeId: keyNode, baseVersion: keyVersion, tokenUserId: String(claims.u), data, engine, internalUrl: target.internalUrl });
           return ok(c);
         } catch (e) {
           // A non-zero error makes Document Server retry and flag the failure instead of discarding the edits silently.
@@ -275,18 +349,26 @@ async function store(
   }
 }
 
-/** Download the edited file from Document Server and store it as a new version (or a conflict copy, or hold it). */
+/** Download the edited file from Document Server / OfficeEditor and store it as a new version (or a conflict copy, or hold it). */
 async function saveEdited(
   ctx: Ctx,
   cfg: OfficeConfig,
-  a: { nodeId: string; baseVersion: number; tokenUserId: string; data: Record<string, unknown> },
+  a: { nodeId: string; baseVersion: number; tokenUserId: string; data: Record<string, unknown>; engine: OfficeEngine; internalUrl: string },
 ): Promise<void> {
-  // Never fetch an arbitrary address: keep only the PATH from the callback and use OUR configured host.
+  // Never fetch an arbitrary address: keep only the validated PATH from the callback and use OUR configured host.
   let target: URL;
   try {
     const given = new URL(String(a.data.url));
-    if (!given.pathname.startsWith(CACHE_PATH)) throw new Error('unexpected path');
-    target = new URL(given.pathname + given.search, cfg.internalUrl);
+    if (a.engine === 'officeeditor') {
+      const stripped = given.pathname.startsWith(`${OFFICEEDITOR_PROXY_PATH}/`)
+        ? given.pathname.slice(OFFICEEDITOR_PROXY_PATH.length)
+        : given.pathname;
+      if (!stripped.startsWith('/api/v1/documents/') || !stripped.endsWith('/raw')) throw new Error('unexpected path');
+      target = new URL(stripped + given.search, a.internalUrl);
+    } else {
+      if (!given.pathname.startsWith(CACHE_PATH)) throw new Error('unexpected path');
+      target = new URL(given.pathname + given.search, a.internalUrl);
+    }
   } catch {
     throw new AppError(400, 'invalid_url', 'Unusable download URL in callback');
   }
@@ -356,7 +438,7 @@ export function conflictName(name: string): string {
   return `${stem} (conflict ${stamp})${ext ? '.' + ext : ''}`;
 }
 
-/** Build the plugin from environment variables, or return undefined when OnlyOffice is not configured. */
+/** Build the plugin from environment variables, or return undefined when OnlyOffice / OfficeEditor is not configured. */
 export function officePluginFromEnv(env: Record<string, string | undefined>): Plugin | undefined {
   const cfg = officeConfigFromEnv(env);
   if (cfg?.weakSecret) {
@@ -365,5 +447,5 @@ export function officePluginFromEnv(env: Record<string, string | undefined>): Pl
         'Anyone who has seen a signed editor configuration could guess it offline and forge saves. Use this only for a lab, and replace it with `openssl rand -hex 32` on both sides as soon as you can.',
     );
   }
-  return cfg ? officePlugin(cfg) : undefined;
+  return cfg ? officePlugin(cfg, env) : undefined;
 }

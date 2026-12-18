@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, downloadNode, fetchNodeBlob, type Crumb, type NodeDto, type User } from './api';
+import { api, downloadBatch, downloadNode, downloadZip, fetchNodeBlob, type Crumb, type NodeDto, type User } from './api';
 import { fileKind, formatDate, formatRecent, formatSize } from './format';
 import { useT } from './i18n';
 import { hrefFor, navigate } from './router';
@@ -93,7 +93,7 @@ export function NodeTable({
           <tr
             key={n.id}
             className={[selection?.selected.has(n.id) ? 'selected' : '', overId === n.id ? 'drop-target' : ''].filter(Boolean).join(' ') || undefined}
-            draggable={!!drag && !!selection?.selectable(n)}
+            draggable={!!drag && (n.role === 'editor' || n.role === 'owner')}
             onDragStart={(e) => {
               if (!drag) return;
               e.dataTransfer.effectAllowed = 'move';
@@ -262,7 +262,8 @@ export function FolderView({ user, folderId }: { user: User; folderId: string | 
   const canWrite = folder?.role === 'editor' || folder?.role === 'owner';
   const crumbs: Crumb[] = data?.path ?? [];
   const selectedNodes = (data?.children ?? []).filter((n) => selected.has(n.id));
-  const selectable = (n: NodeDto) => n.role === 'editor' || n.role === 'owner';
+  const selectable = () => true;
+  const canEditSelected = selectedNodes.every((n) => n.role === 'editor' || n.role === 'owner');
 
   // ---- drag & drop move
   const dragIds = useRef<string[]>([]);
@@ -400,12 +401,17 @@ export function FolderView({ user, folderId }: { user: User; folderId: string | 
       {selectedNodes.length > 0 && (
         <div className="bulk-bar" role="toolbar" aria-label={t('selectedCount', { n: selectedNodes.length })}>
           <strong>{t('selectedCount', { n: selectedNodes.length })}</strong>
-          <button type="button" onClick={() => setBulk('move')}>
-            <Icon name="folder" /> {t('move')}
-          </button>
-          <button type="button" className="danger" onClick={() => setBulk('trash')}>
-            <Icon name="trash" /> {t('delete')}
-          </button>
+          <BulkDownloadButtons nodes={selectedNodes} />
+          {canEditSelected && (
+            <>
+              <button type="button" onClick={() => setBulk('move')}>
+                <Icon name="folder" /> {t('move')}
+              </button>
+              <button type="button" className="danger" onClick={() => setBulk('trash')}>
+                <Icon name="trash" /> {t('delete')}
+              </button>
+            </>
+          )}
           <button type="button" onClick={() => setSelected(new Set())}>
             {t('clearSelection')}
           </button>
@@ -446,12 +452,14 @@ export function FolderView({ user, folderId }: { user: User; folderId: string | 
           }
           actions={(n) => (
             <>
-              {n.type === 'file' && (
+              {n.type === 'file' ? (
                 <>
                   <EditButton n={n} onPreview={(x) => setDialog({ kind: 'preview', node: x })} />
                   <IconButton icon="download" label={`${t('download')}: ${n.name}`} onClick={() => downloadNode(n.id).catch((e) => toast(err(e), 'error'))} />
                   <IconButton icon="history" label={`${t('versions')}: ${n.name}`} onClick={() => setDialog({ kind: 'versions', node: n })} />
                 </>
+              ) : (
+                <IconButton icon="download" label={`${t('downloadZip')}: ${n.name}`} onClick={() => downloadZip([n]).catch((e) => toast(err(e), 'error'))} />
               )}
               {n.role === 'owner' && <IconButton icon="share" label={`${t('share')}: ${n.name}`} onClick={() => setDialog({ kind: 'share', node: n })} />}
               {(n.role === 'editor' || n.role === 'owner') && (
@@ -711,35 +719,104 @@ function Dialogs({
 
 // ------------------------------------------------------------------ shared with me
 
+function BulkDownloadButtons({ nodes }: { nodes: NodeDto[] }) {
+  const { t, err } = useT();
+  const toast = useToast();
+  const [busy, setBusy] = useState<'batch' | 'zip' | null>(null);
+  const hasFolder = nodes.some((n) => n.type === 'folder');
+  const onlyFile = nodes.length === 1 && !hasFolder ? nodes[0] : null;
+
+  const run = async (mode: 'batch' | 'zip', fn: () => Promise<void>) => {
+    setBusy(mode);
+    try {
+      await fn();
+    } catch (e) {
+      toast(err(e), 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (onlyFile) {
+    return (
+      <button type="button" disabled={busy !== null} onClick={() => void run('batch', () => downloadNode(onlyFile.id))}>
+        <Icon name="download" /> {busy === 'batch' ? t('downloadingBatch') : t('downloadSelected')}
+      </button>
+    );
+  }
+
+  return (
+    <>
+      {!hasFolder && (
+        <button type="button" disabled={busy !== null} onClick={() => void run('batch', () => downloadBatch(nodes))}>
+          <Icon name="download" /> {busy === 'batch' ? t('downloadingBatch') : t('downloadBatch')}
+        </button>
+      )}
+      <button type="button" disabled={busy !== null} onClick={() => void run('zip', () => downloadZip(nodes))}>
+        <Icon name="download" /> {busy === 'zip' ? t('zipping') : t('downloadZip')}
+      </button>
+    </>
+  );
+}
+
 export function SharedView() {
   const { t, err } = useT();
   const toast = useToast();
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const openFile = useOpenFile(setDialog);
   const { data, error, reload } = useLoader(() => api.sharedWithMe(), []);
   useEffect(() => {
     document.title = `${t('sharedWithMe')} · ${t('appName')}`;
   }, [t]);
+  useEffect(() => {
+    if (!data) return;
+    const ids = new Set(data.items.map((c) => c.id));
+    setSelected((s) => (s.size && [...s].some((x) => !ids.has(x)) ? new Set([...s].filter((x) => ids.has(x))) : s));
+  }, [data]);
   if (error) return <NotFound />;
+  const selectedNodes = (data?.items ?? []).filter((n) => selected.has(n.id));
   return (
     <div className="pane">
       <div className="toolbar">
         <h1>{t('sharedWithMe')}</h1>
       </div>
+      {selectedNodes.length > 0 && (
+        <div className="bulk-bar" role="toolbar" aria-label={t('selectedCount', { n: selectedNodes.length })}>
+          <strong>{t('selectedCount', { n: selectedNodes.length })}</strong>
+          <BulkDownloadButtons nodes={selectedNodes} />
+          <button type="button" onClick={() => setSelected(new Set())}>
+            {t('clearSelection')}
+          </button>
+        </div>
+      )}
       {!data ? (
         <p className="muted pad">{t('loading')}</p>
       ) : (
         <NodeTable
           items={data.items}
           empty={t('emptyShared')}
+          selection={{
+            selected,
+            selectable: () => true,
+            toggle: (nid) =>
+              setSelected((s) => {
+                const next = new Set(s);
+                next.has(nid) ? next.delete(nid) : next.add(nid);
+                return next;
+              }),
+            setAll: (on) => setSelected(on ? new Set(data.items.map((n) => n.id)) : new Set()),
+          }}
           onOpen={(n) => (n.type === 'folder' ? navigate(`/f/${n.id}`) : openFile(n))}
           actions={(n) =>
-            n.type === 'file' && (
+            n.type === 'file' ? (
               <>
                 <EditButton n={n} onPreview={(x) => setDialog({ kind: 'preview', node: x })} />
                 <IconButton icon="download" label={`${t('download')}: ${n.name}`} onClick={() => downloadNode(n.id).catch((e) => toast(err(e), 'error'))} />
                 <IconButton icon="history" label={`${t('versions')}: ${n.name}`} onClick={() => setDialog({ kind: 'versions', node: n })} />
               </>
+            ) : (
+              <IconButton icon="download" label={`${t('downloadZip')}: ${n.name}`} onClick={() => downloadZip([n]).catch((e) => toast(err(e), 'error'))} />
             )
           }
         />

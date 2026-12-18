@@ -1,4 +1,4 @@
-// COMMUNITY EDITION of apps/server/src/main.ts, derived from the full edition's main.ts (sha256 0752a3a5df678a126f201b52885be43a1397e1d7f06d27027567804c6f5a7f60).
+// COMMUNITY EDITION of apps/server/src/main.ts, derived from the full edition's main.ts (sha256 7dc3116da2fac7902d05e6ca0ae5248435987cae986b891bcd24f32e7882b997).
 // tools/make-community.mjs refuses to run when that file has changed, so this one is reviewed whenever the original changes.
 import { existsSync } from 'node:fs';
 import type { Server } from 'node:http';
@@ -8,7 +8,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp, createContext, defaultConfig, disabledRateLimits, files, notifyAdminsOfSignup, notifyOnApproval, uploads, type MailSender } from '@fs/core';
 import { createMailer } from './mail';
-import { officePluginFromEnv } from '@fs/onlyoffice';
+import { attachOfficeProxyUpgrade, officeConfigFromEnv, officePluginFromEnv, resolveOfficeConfig } from '@fs/onlyoffice';
 
 const config = defaultConfig({
   dataDir: process.env.FS_DATA_DIR ?? './data',
@@ -35,9 +35,10 @@ if (storage !== 'local' && storage !== 's3') throw new Error(`Unknown FS_STORAGE
 const blobs = storage === 's3' ? (await import('@fs/storage-s3')).s3BlobStoreFromEnv(process.env, config.dataDir) : undefined;
 console.log(`blob storage: ${storage}${storage === 's3' ? ` (bucket ${process.env.FS_S3_BUCKET})` : ''}`);
 
-// OnlyOffice Docs: edit .docx/.xlsx/.pptx in the browser (see docs/ONLYOFFICE.md). Needs a Document Server you run.
+// OnlyOffice Docs / OfficeEditor: edit .docx/.xlsx/.pptx in the browser (see docs/ONLYOFFICE.md).
+const officeCfg = officeConfigFromEnv(process.env);
 const office = officePluginFromEnv(process.env);
-if (office) console.log('OnlyOffice integration enabled');
+if (office) console.log('Office integration enabled (OnlyOffice / OfficeEditor selectable in Admin)');
 
 let ctx;
 try {
@@ -97,5 +98,11 @@ const port = Number(process.env.PORT ?? 3000);
 const server = serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? '127.0.0.1' }, (info) => {
   console.log(`fs listening on http://${info.address}:${info.port} (data: ${config.dataDir})`);
 });
+if (officeCfg) {
+  attachOfficeProxyUpgrade(server as Server, async () => {
+    const resolved = await resolveOfficeConfig(ctx, officeCfg, process.env);
+    return resolved.officeeditor.internalUrl || null;
+  });
+}
 // Large uploads can legitimately take longer than Node's default 5 minute request timeout.
 (server as Server).requestTimeout = 0;

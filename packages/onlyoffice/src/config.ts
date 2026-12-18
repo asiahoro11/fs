@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 
+export type OfficeEngine = 'onlyoffice' | 'officeeditor';
+
 export interface OfficeConfig {
   /** Public URL of Document Server as the BROWSER reaches it (loads api.js and the editor). */
   url: string;
@@ -16,6 +18,11 @@ export interface OfficeConfig {
   recoveryDays: number;
   /** Total size of the recovery area; beyond it Document Server is told to retry instead. */
   recoveryMaxBytes: number;
+  engine?: OfficeEngine;
+  officeEditorUrl?: string;
+  officeEditorInternalUrl?: string;
+  officeEditorFsUrl?: string;
+  officeEditorJwtSecret?: string;
 }
 
 type Env = Record<string, string | undefined>;
