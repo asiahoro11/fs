@@ -16,4 +16,4 @@ This repository is the **community edition**.
 
 The Pro features are not in this source code at all. Some documents (the user manuals, the install guide, the READMEs, in both languages) were written for the whole product and still describe them; settings such as `FS_LDAP_*`, `FS_OIDC_*`, `FS_SSO_*`, `FS_GOOGLE_*`, `FS_M365_*`, `FS_SYNC_*`, `FS_WEBDAV_*`, `FS_AGENT_*` and `FS_PDF_FONT` have no effect here, and `FS_LOCAL_LOGIN=false` is ignored (the password is the only way in).
 
-Made from the full edition at revision 20aee12 by `tools/make-community.mjs`.
+Made from the full edition at revision f8b54a8 by `tools/make-community.mjs`.

@@ -18,7 +18,7 @@ export type SignInStep =
   | { token: string; user: User }
   | { twoFactor: true; challenge: string }
   /** Approved sign-up that still has to bind an authenticator app. */
-  | { setupRequired: true; challenge: string };
+  | { setupRequired: true; challenge: string; passwordChange: boolean };
 /** quota 0 = unlimited */
 export interface Storage {
   used: number;
@@ -283,8 +283,8 @@ export const api = {
     request<void>('POST', '/api/auth/password-reset/complete', { token, password }, { auth: false }),
   /** Approved sign-up: start binding the authenticator app, then finish with the first code (which also signs in). */
   setupTwoFactorBegin: (challenge: string) => request<{ secret: string; uri: string }>('POST', '/api/auth/setup-2fa/begin', { challenge }, { auth: false }),
-  setupTwoFactorComplete: (challenge: string, code: string) =>
-    request<{ token: string; user: User; recoveryCodes: string[] }>('POST', '/api/auth/setup-2fa/complete', { challenge, code }, { auth: false }),
+  setupTwoFactorComplete: (challenge: string, code: string, newPassword?: string) =>
+    request<{ token: string; user: User; recoveryCodes: string[] }>('POST', '/api/auth/setup-2fa/complete', { challenge, code, ...(newPassword ? { newPassword } : {}) }, { auth: false }),
   twoFactorLogin: (challenge: string, code: string) =>
     request<{ token: string; user: User }>('POST', '/api/auth/login/2fa', { challenge, code }, { auth: false }),
   twoFactorStatus: () => request<{ enabled: boolean; recoveryCodesLeft: number }>('GET', '/api/me/2fa'),
@@ -403,7 +403,7 @@ export const api = {
   adminTestMail: (to?: string) => request<void>('POST', '/api/admin/mail/test', to ? { to } : {}),
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminUsers: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
-  adminCreateUser: (u: { email: string; username?: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null }) =>
+  adminCreateUser: (u: { email: string; username?: string; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null; requireSetup?: boolean }) =>
     request<{ user: AdminUser }>('POST', '/api/admin/users', u),
   adminUpdateUser: (id: string, changes: { name?: string; username?: string | null; isAdmin?: boolean; disabled?: boolean; quotaBytes?: number | null }) =>
     request<{ user: AdminUser }>('PATCH', `/api/admin/users/${id}`, changes),

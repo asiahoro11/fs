@@ -7,12 +7,12 @@ import { HostTab } from './HostTab';
 import { AdvancedTab } from './AdvancedTab';
 import { ConfirmDialog, Icon, Modal, useToast } from './ui';
 
-type Tab = 'overview' | 'users' | 'groups' | 'audit' | 'advanced';
+type Tab = 'system' | 'users' | 'groups' | 'audit' | 'advanced';
 
 /** Back office for administrators: users, storage quotas, roles, account status, audit trail, maintenance. */
 export function AdminView({ me }: { me: User }) {
   const { t } = useT();
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>('system');
   useEffect(() => {
     document.title = `${t('admin')} · ${t('appName')}`;
   }, [t]);
@@ -22,21 +22,16 @@ export function AdminView({ me }: { me: User }) {
         <h1>{t('admin')}</h1>
       </div>
       <div role="tablist" className="tabs admin-tabs">
-        {(['overview', 'users', 'groups', 'audit', 'advanced'] as const).map((k) => (
+        {(['system', 'users', 'groups', 'audit', 'advanced'] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'active' : undefined} onClick={() => setTab(k)}>
-            {t(k === 'users' ? 'adminUsers' : k === 'groups' ? 'adminGroups' : k === 'audit' ? 'adminAudit' : k === 'overview' ? 'adminOverview' : 'adminAdvanced')}
+            {t(k === 'users' ? 'adminUsers' : k === 'groups' ? 'adminGroups' : k === 'audit' ? 'adminAudit' : k === 'system' ? 'adminSystem' : 'adminAdvanced')}
           </button>
         ))}
       </div>
       {tab === 'users' && <UsersTab me={me} />}
       {tab === 'groups' && <GroupsTab />}
       {tab === 'audit' && <AuditTab />}
-      {tab === 'overview' && (
-        <>
-          <HostTab />
-          <OverviewTab />
-        </>
-      )}
+      {tab === 'system' && <SystemTab />}
       {tab === 'advanced' && <AdvancedTab />}
     </div>
   );
@@ -429,7 +424,7 @@ function CreateDialog({
   onCreate,
 }: {
   onClose: () => void;
-  onCreate: (u: { email: string; username?: string; name: string; password: string; isAdmin: boolean; quotaBytes?: number }) => Promise<void>;
+  onCreate: (u: { email: string; username?: string; name: string; password: string; isAdmin: boolean; quotaBytes?: number; requireSetup: boolean }) => Promise<void>;
 }) {
   const { t, err } = useT();
   const [email, setEmail] = useState('');
@@ -437,6 +432,7 @@ function CreateDialog({
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [isAdmin, setIsAdmin] = useState(false);
+  const [requireSetup, setRequireSetup] = useState(true);
   const [quota, setQuota] = useState('');
   const [unit, setUnit] = useState<QuotaUnit>('GB');
   const [error, setError] = useState('');
@@ -452,7 +448,7 @@ function CreateDialog({
           setBusy(true);
           setError('');
           try {
-            await onCreate({ email, ...(username.trim() ? { username: username.trim() } : {}), name, password, isAdmin, ...(quotaBytes ? { quotaBytes } : {}) });
+            await onCreate({ email, ...(username.trim() ? { username: username.trim() } : {}), name, password, isAdmin, requireSetup, ...(quotaBytes ? { quotaBytes } : {}) });
             onClose();
           } catch (ex) {
             setError(err(ex));
@@ -492,6 +488,10 @@ function CreateDialog({
         <label className="check">
           <input type="checkbox" checked={isAdmin} onChange={(e) => setIsAdmin(e.target.checked)} /> {t('adminMakeAdmin')}
         </label>
+        <label className="check">
+          <input type="checkbox" checked={requireSetup} onChange={(e) => setRequireSetup(e.target.checked)} /> {t('adminRequireSetup')}
+        </label>
+        <small className="muted">{t('adminRequireSetupNote')}</small>
         <p className="form-error" role="alert">
           {error}
         </p>
@@ -852,6 +852,26 @@ function AuditTab() {
         </tbody>
       </table>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ system: live status + overview
+
+/** One admin tab with two sub-tabs: the live system status, and the totals / settings / maintenance overview. */
+function SystemTab() {
+  const { t } = useT();
+  const [sub, setSub] = useState<'host' | 'overview'>('host');
+  return (
+    <>
+      <div role="tablist" className="tabs sub-tabs">
+        {(['host', 'overview'] as const).map((k) => (
+          <button key={k} type="button" role="tab" aria-selected={sub === k} className={sub === k ? 'active' : undefined} onClick={() => setSub(k)}>
+            {t(k === 'host' ? 'adminHost' : 'adminOverview')}
+          </button>
+        ))}
+      </div>
+      {sub === 'host' ? <HostTab /> : <OverviewTab />}
+    </>
   );
 }
 

@@ -542,11 +542,11 @@ A PDF that contains Chinese text needs a Chinese font on the server (the adminis
 
 ## 12. For administrators: the Admin area
 
-Only administrators see "Admin" in the sidebar. It has five tabs: **Overview** (host status and totals on one page), **Users, Groups, Audit log, Advanced**. Appearance, updates, mail, sign-in and licence settings are all under "Advanced".
+Only administrators see "Admin" in the sidebar. It has five tabs: **System** (two sub-tabs: System status and Overview), **Users, Groups, Audit log, Advanced**. Appearance, updates, mail, sign-in and licence settings are all under "Advanced".
 
 > To protect the system, the server enforces some safeguards: you cannot disable or demote **yourself**; the **last** active administrator cannot be removed; a disabled account is signed out at once and cannot sign in by any means (password, LDAP, SSO), but its files and shares stay exactly as they were.
 
-### 12.1 Overview (top): host status
+### 12.1 System → System status
 
 See at a glance whether the server is healthy:
 
@@ -564,6 +564,8 @@ See at a glance whether the server is healthy:
 At the top you can **search** by name or email, and next to it are the totals (how many users, administrators, disabled, space used, and how many are pending approval). Each person has a row showing storage use / limit, role, last sign-in, and a set of action buttons.
 
 **Add user**: press "Add user" at the top right, enter name, email, sign-in ID (optional), password (at least 8 characters) and storage (empty = default), and tick "Make this user an administrator" if needed.
+
+By default **"Require a new password and an authenticator app at first sign-in"** is ticked: the password you set is only temporary. At first sign-in the person must **choose their own new password** (different from the temporary one), scan the QR code with an authenticator app and enter the first code before getting in; the one-time recovery codes are then shown. Until then the user list marks the account "Awaiting 2FA setup". Untick it for an ordinary account that signs in at once with the password you set (the person can still turn on two-step sign-in later under Security).
 
 ![Add user](manual-images/28-admin-add-user.png)
 
@@ -608,7 +610,7 @@ Groups themselves are created by users on the "Groups" page; administrators only
 
 Every admin action (creating a user, disabling, resetting a password, changing a limit, approving a request, cleaning up data…) is recorded with: **time, who did it, the action, the target, and details**. Check here when you want to know who changed what.
 
-### 12.5 Overview (bottom): totals and maintenance
+### 12.5 System → Overview: totals and maintenance
 
 ![Overview and maintenance](manual-images/27-admin-overview.png)
 

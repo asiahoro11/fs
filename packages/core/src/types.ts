@@ -14,6 +14,8 @@ export interface UserRow {
   /** Last accepted 30 s time step, so a code cannot be replayed. */
   totp_last_step: number | null;
   status: 'pending' | 'approved' | 'active';
+  /** 1 = the temporary password set by an administrator must be replaced at the next (first) sign-in. */
+  must_change_password: number;
 }
 
 export interface NodeRow {

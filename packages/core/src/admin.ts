@@ -209,7 +209,7 @@ const activeAdmins = async (ctx: Ctx): Promise<number> =>
 export async function createUser(
   ctx: Ctx,
   actor: User,
-  input: { email: string; username?: string | null; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null },
+  input: { email: string; username?: string | null; name: string; password: string; isAdmin?: boolean; quotaBytes?: number | null; requireSetup?: boolean },
 ): Promise<AdminUserDto> {
   requireAdmin(actor);
   const email = input.email.trim().toLowerCase();
@@ -225,7 +225,10 @@ export async function createUser(
     await inTx(ctx, async (ctx) => {
       await insertUser(ctx, { id, email, username, name, passwordHash, isAdmin: !!input.isAdmin, now: Date.now() });
       if (input.quotaBytes != null) await run(ctx.db, 'UPDATE users SET quota_bytes = ? WHERE id = ?', input.quotaBytes, id);
-      await recordAudit(ctx, actor, 'user.create', { id, email }, { isAdmin: !!input.isAdmin, quotaBytes: input.quotaBytes ?? null });
+      // Default: the person picks their own password and binds an authenticator app at first sign-in ('approved' is the
+      // state that sends the sign-in through the setup step).
+      if (input.requireSetup !== false) await run(ctx.db, "UPDATE users SET status = 'approved', must_change_password = 1 WHERE id = ?", id);
+      await recordAudit(ctx, actor, 'user.create', { id, email }, { isAdmin: !!input.isAdmin, quotaBytes: input.quotaBytes ?? null, requireSetup: input.requireSetup !== false });
     });
   } catch (err) {
     if (isUniqueViolation(err)) throw uniqueError(err);

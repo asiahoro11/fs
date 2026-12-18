@@ -189,10 +189,12 @@ export function SecurityDialog({ user, onClose, onChanged }: { user: User; onClo
  * Last step of a new account: bind an authenticator app before the first session. The password step already gave a
  * `challenge`; the first correct code activates the account and signs the person in (the recovery codes are shown once).
  */
-export function BindTotp({ challenge, onDone, onCancel }: { challenge: string; onDone: (u: User) => void; onCancel: (reason?: string) => void }) {
+export function BindTotp({ challenge, passwordChange, onDone, onCancel }: { challenge: string; passwordChange?: boolean; onDone: (u: User) => void; onCancel: (reason?: string) => void }) {
   const { t, err } = useT();
   const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null);
   const [code, setCode] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [newPw2, setNewPw2] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ user: User; codes: string[] } | null>(null);
@@ -240,10 +242,14 @@ export function BindTotp({ challenge, onDone, onCancel }: { challenge: string; o
         className="card"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (passwordChange && newPw !== newPw2) {
+            setError(t('passwordMismatch'));
+            return;
+          }
           setBusy(true);
           setError('');
           try {
-            const r = await api.setupTwoFactorComplete(challenge, code);
+            const r = await api.setupTwoFactorComplete(challenge, code, passwordChange ? newPw : undefined);
             setToken(r.token);
             setDone({ user: r.user, codes: r.recoveryCodes });
           } catch (ex) {
@@ -255,8 +261,21 @@ export function BindTotp({ challenge, onDone, onCancel }: { challenge: string; o
           }
         }}
       >
-        <h1>{t('bindTitle')}</h1>
-        <p className="muted">{t('bindBody')}</p>
+        <h1>{t(passwordChange ? 'firstLoginTitle' : 'bindTitle')}</h1>
+        <p className="muted">{t(passwordChange ? 'firstLoginBody' : 'bindBody')}</p>
+        {passwordChange && (
+          <>
+            <label className="field">
+              <span>{t('newPassword')}</span>
+              <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" minLength={8} required autoFocus />
+              <small className="muted">{t('passwordHint')}</small>
+            </label>
+            <label className="field">
+              <span>{t('confirmPassword')}</span>
+              <input type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} autoComplete="new-password" minLength={8} required />
+            </label>
+          </>
+        )}
         {!setup ? (
           <p className="muted">{t('loading')}</p>
         ) : (
@@ -270,14 +289,14 @@ export function BindTotp({ challenge, onDone, onCancel }: { challenge: string; o
             <p>{t('twoFactorStep2')}</p>
             <label className="field">
               <span>{t('twoFactorCode')}</span>
-              <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={8} required autoFocus />
+              <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={8} required autoFocus={!passwordChange} />
             </label>
           </>
         )}
         <p className="form-error" role="alert">
           {error}
         </p>
-        <button type="submit" className="primary block" disabled={busy || !setup || code.replace(/\s/g, '').length !== 6}>
+        <button type="submit" className="primary block" disabled={busy || !setup || code.replace(/\s/g, '').length !== 6 || (!!passwordChange && newPw.length < 8)}>
           {t('twoFactorConfirm')}
         </button>
         <button type="button" className="link" onClick={() => onCancel()}>

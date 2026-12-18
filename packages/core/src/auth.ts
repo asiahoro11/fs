@@ -141,7 +141,7 @@ export type LoginResult =
   | { token: string; user: User }
   | { twoFactor: true; challenge: string }
   /** Approved but no authenticator bound yet: finish at `completeTwoFactorSetup` with this challenge. */
-  | { setupRequired: true; challenge: string };
+  | { setupRequired: true; challenge: string; passwordChange: boolean };
 
 /** Start a session for a user whose identity (and second step, if any) has been proven. */
 export async function issueSession(ctx: Ctx, row: UserRow): Promise<{ token: string; user: User }> {
@@ -180,7 +180,7 @@ export async function login(ctx: Ctx, idRaw: string, password: string): Promise<
   if (row.disabled_at !== null) throw new AppError(403, 'account_disabled', 'This account has been disabled');
   if (row.status === 'pending') throw new AppError(403, 'account_pending', 'This account is waiting for approval');
   failures.delete(email);
-  if (row.status === 'approved') return { setupRequired: true, challenge: createChallenge(row.id) };
+  if (row.status === 'approved') return { setupRequired: true, challenge: createChallenge(row.id), passwordChange: !!row.must_change_password };
   if (row.totp_enabled) return { twoFactor: true, challenge: createChallenge(row.id) };
   return issueSession(ctx, row);
 }

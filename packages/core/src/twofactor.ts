@@ -3,7 +3,7 @@ import { checkLoginRate, issueSession, recordFailure } from './auth';
 import { inTx, type Ctx } from './context';
 import { all, one, run } from './db';
 import { AppError } from './errors';
-import { randomToken, sha256, verifyPassword } from './security';
+import { hashPassword, randomToken, sha256, verifyPassword } from './security';
 import { base32Encode, decryptSecret, encryptSecret, newSecret, otpauthUri, verifyTotp } from './totp';
 import type { User, UserRow } from './types';
 
@@ -104,7 +104,7 @@ export async function enableTwoFactor(ctx: Ctx, user: User, code: string): Promi
   return enableForRow(ctx, await getRow(ctx, user), code);
 }
 
-async function enableForRow(ctx: Ctx, row: UserRow, code: string): Promise<string[]> {
+async function enableForRow(ctx: Ctx, row: UserRow, code: string, newPasswordHash?: string): Promise<string[]> {
   if (row.totp_enabled) throw new AppError(409, 'two_factor_enabled', 'Two-step sign-in is already on');
   if (!row.totp_secret) throw new AppError(400, 'two_factor_not_started', 'Start the setup first');
   const step = verifyTotp(decryptSecret(ctx, row.totp_secret), code);
@@ -113,7 +113,8 @@ async function enableForRow(ctx: Ctx, row: UserRow, code: string): Promise<strin
   await inTx(ctx, async (ctx) => {
     await run(ctx.db, 'DELETE FROM recovery_codes WHERE user_id = ?', row.id);
     for (const c of codes) await run(ctx.db, 'INSERT INTO recovery_codes(user_id, code_hash) VALUES (?,?)', row.id, sha256(normalizeRecovery(c)));
-    // Binding the app is what completes an approved sign-up.
+    // Binding the app is what completes an approved sign-up; the new password (if one was due) lands in the same transaction.
+    if (newPasswordHash) await run(ctx.db, 'UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', newPasswordHash, row.id);
     await run(ctx.db, "UPDATE users SET totp_enabled = 1, totp_last_step = ?, status = CASE WHEN status = 'approved' THEN 'active' ELSE status END WHERE id = ?", step, row.id);
   });
   return codes;
@@ -144,16 +145,25 @@ export async function completeTwoFactorSetup(
   ctx: Ctx,
   challenge: string,
   code: string,
+  newPassword?: string,
 ): Promise<{ token: string; user: User; recoveryCodes: string[] }> {
   const { key, c, row } = await setupRow(ctx, challenge);
   checkLoginRate(row.email);
+  // An administrator-created account must replace its temporary password before it gets in.
+  let newPasswordHash: string | undefined;
+  if (row.must_change_password) {
+    if (!newPassword) throw new AppError(400, 'password_change_required', 'Choose a new password');
+    if (newPassword.length < 8) throw new AppError(400, 'weak_password', 'Password too short');
+    if (await verifyPassword(newPassword, row.password_hash)) throw new AppError(400, 'same_password', 'Choose a password different from the temporary one');
+    newPasswordHash = await hashPassword(newPassword);
+  }
   if (++c.attempts > MAX_ATTEMPTS) {
     challenges.delete(key);
     throw new AppError(429, 'too_many_attempts', 'Too many failed attempts, sign in again');
   }
   let recoveryCodes: string[];
   try {
-    recoveryCodes = await enableForRow(ctx, row, code);
+    recoveryCodes = await enableForRow(ctx, row, code, newPasswordHash);
   } catch (e) {
     if (e instanceof AppError && e.status === 401) recordFailure(row.email);
     throw e;

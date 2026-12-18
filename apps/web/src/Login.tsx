@@ -34,7 +34,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState('');
   // An approved sign-up that still has to bind an authenticator app.
-  const [bind, setBind] = useState<string | null>(null);
+  const [bind, setBind] = useState<{ challenge: string; passwordChange: boolean } | null>(null);
   const [notice, setNotice] = useState('');
   const [forgot, setForgot] = useState(false);
 
@@ -94,7 +94,8 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
   if (bind) {
     return (
       <BindTotp
-        challenge={bind}
+        challenge={bind.challenge}
+        passwordChange={bind.passwordChange}
         onDone={onLogin}
         onCancel={(reason) => (setBind(null), setPassword(''), setError(reason ?? ''))}
       />
@@ -180,7 +181,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
             setNotice('');
             const r: SignInStep = await api.login(email, password);
             if ('setupRequired' in r) {
-              setBind(r.challenge);
+              setBind({ challenge: r.challenge, passwordChange: r.passwordChange });
               setPassword('');
               setBusy(false);
               return;

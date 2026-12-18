@@ -1295,14 +1295,14 @@ button.danger-text {
 }
 .host-status .stats {
   padding-top: 1rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
 }
 .host-status .stat {
   min-width: 0;
   align-content: start;
 }
 .host-status .stat strong {
-  font-size: 1.1rem;
+  font-size: 1rem;
   overflow-wrap: anywhere;
 }
 .host-status .stat small {
@@ -1368,7 +1368,7 @@ button.danger-text {
   min-width: 0;
 }
 .host-grid .kv {
-  grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr);
+  grid-template-columns: fit-content(9rem) minmax(0, 1fr);
 }
 .host-grid .kv dd,
 .checks li {

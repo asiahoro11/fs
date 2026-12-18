@@ -568,6 +568,9 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX dav_passwords_user ON dav_passwords(user_id);
   `,
+  /* 18: an account created by an administrator must choose its own password (and bind an authenticator app) at first sign-in */ `
+  ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 

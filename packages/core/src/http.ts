@@ -375,11 +375,11 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
   });
   app.post('/api/auth/setup-2fa/complete', async (c) => {
     requireLocal();
-    const { challenge, code } = await body(c, z.object({ challenge: z.string().max(200), code: z.string().max(64) }));
+    const { challenge, code, newPassword } = await body(c, z.object({ challenge: z.string().max(200), code: z.string().max(64), newPassword: z.string().max(200).optional() }));
     const ip = clientIp(ctx, c);
     ctx.limits.loginFailIp.assert(ip);
     try {
-      return c.json(await completeTwoFactorSetup(ctx, challenge, code));
+      return c.json(await completeTwoFactorSetup(ctx, challenge, code, newPassword));
     } catch (e) {
       if (e instanceof AppError && e.status === 401) ctx.limits.loginFailIp.record(ip);
       throw e;
@@ -810,6 +810,7 @@ export function createApp(ctx: Ctx, plugins: Plugin[] = []): Hono<Env> {
         password: z.string().min(8).max(200),
         isAdmin: z.boolean().optional(),
         quotaBytes: z.number().int().min(0).nullable().optional(),
+        requireSetup: z.boolean().optional(),
       }),
     );
     return c.json({ user: await admin.createUser(ctx, adminOnly(c), input) }, 201);
